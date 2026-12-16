@@ -26,5 +26,8 @@ func IsTouch() bool {
 
 func GetTouchDefaultXY() (int, int) {
 	ids := ebiten.TouchIDs()
+	if len(ids) == 0 {
+		return ebiten.CursorPosition()
+	}
 	return ebiten.TouchPosition(ids[0])
 }

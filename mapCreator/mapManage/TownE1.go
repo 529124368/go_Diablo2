@@ -116,7 +116,7 @@ func (t *TownE1) LoadAnm() {
 	//设置NPC DC
 	t.NPCAI[0] = npc.NewPlayerAI(4580, 2041, 0, 0, t.Image)
 	t.NPCAI[0].LoadImages("DC", "/NPC/", 1)
-	aiPath := make([]npc.AIEndPoint, 3)
+	aiPath := make([]npc.AIEndPoint, 0, 3)
 	aiPath = append(aiPath, npc.AIEndPoint{X: 4674, Y: 1999, Dir: 2})
 	aiPath = append(aiPath, npc.AIEndPoint{X: 4780, Y: 2041, Dir: 3})
 	aiPath = append(aiPath, npc.AIEndPoint{X: 4580, Y: 2041, Dir: 5})
@@ -124,7 +124,7 @@ func (t *TownE1) LoadAnm() {
 	// //设置NPC PS
 	t.NPCAI[1] = npc.NewPlayerAI(6003, 2048, 0, 4, t.Image)
 	t.NPCAI[1].LoadImages("PS", "/NPC/", 1)
-	aiPath = make([]npc.AIEndPoint, 2)
+	aiPath = make([]npc.AIEndPoint, 0, 2)
 	aiPath = append(aiPath, npc.AIEndPoint{X: 6200, Y: 2048, Dir: tools.CaluteDir(tools.CaluteDirAtan2(6003, 2048, 6200, 2048))})
 	aiPath = append(aiPath, npc.AIEndPoint{X: 6003, Y: 2048, Dir: tools.CaluteDir(tools.CaluteDirAtan2(6200, 2048, 6003, 2048))})
 	t.NPCAI[1].SetAIPath(aiPath, 100)
@@ -132,7 +132,7 @@ func (t *TownE1) LoadAnm() {
 	// //设置NPC RC
 	t.NPCAI[2] = npc.NewPlayerAI(4799, 1702, 0, 4, t.Image)
 	t.NPCAI[2].LoadImages("RC", "/NPC/", 1)
-	aiPath = make([]npc.AIEndPoint, 4)
+	aiPath = make([]npc.AIEndPoint, 0, 4)
 	aiPath = append(aiPath, npc.AIEndPoint{X: 4980, Y: 1758, Dir: 3})
 	aiPath = append(aiPath, npc.AIEndPoint{X: 4892, Y: 1867, Dir: 0})
 	aiPath = append(aiPath, npc.AIEndPoint{X: 4728, Y: 1812, Dir: 1})
@@ -141,7 +141,7 @@ func (t *TownE1) LoadAnm() {
 	// //设置NPC GH
 	t.NPCAI[3] = npc.NewPlayerAI(3226, 1914, 0, 3, t.Image)
 	t.NPCAI[3].LoadImages("GH", "/NPC/", 1)
-	aiPath = make([]npc.AIEndPoint, 4)
+	aiPath = make([]npc.AIEndPoint, 0, 4)
 	aiPath = append(aiPath, npc.AIEndPoint{X: 3424, Y: 1914, Dir: 7})
 	aiPath = append(aiPath, npc.AIEndPoint{X: 3360, Y: 2033, Dir: 0})
 	aiPath = append(aiPath, npc.AIEndPoint{X: 3290, Y: 1849, Dir: 1})
@@ -151,28 +151,28 @@ func (t *TownE1) LoadAnm() {
 	//########################加载Monster
 	t.MonsterAI[0] = monster.NewMonsterAI(5138, 2052, 0, 4, t.Image)
 	t.MonsterAI[0].LoadImages("FC", "/monster/", 1)
-	aiMPath := make([]monster.AIEndPoint, 2)
+	aiMPath := make([]monster.AIEndPoint, 0, 2)
 	aiMPath = append(aiMPath, monster.AIEndPoint{X: 5288, Y: 2052, Dir: 7})
 	aiMPath = append(aiMPath, monster.AIEndPoint{X: 5138, Y: 2052, Dir: 5})
 	t.MonsterAI[0].SetAIPath(aiMPath, 100)
 
 	t.MonsterAI[1] = monster.NewMonsterAI(5070, 2052, 0, 2, t.Image)
 	t.MonsterAI[1].RepeatedImages(t.MonsterAI[0].Plist_sheet, t.MonsterAI[0].Plist_png)
-	aiMPath = make([]monster.AIEndPoint, 2)
+	aiMPath = make([]monster.AIEndPoint, 0, 2)
 	aiMPath = append(aiMPath, monster.AIEndPoint{X: 5188, Y: 2052, Dir: 7})
 	aiMPath = append(aiMPath, monster.AIEndPoint{X: 5070, Y: 2052, Dir: 5})
 	t.MonsterAI[1].SetAIPath(aiMPath, 100)
 
 	t.MonsterAI[2] = monster.NewMonsterAI(5088, 2015, 0, 3, t.Image)
 	t.MonsterAI[2].RepeatedImages(t.MonsterAI[0].Plist_sheet, t.MonsterAI[0].Plist_png)
-	aiMPath = make([]monster.AIEndPoint, 2)
+	aiMPath = make([]monster.AIEndPoint, 0, 2)
 	aiMPath = append(aiMPath, monster.AIEndPoint{X: 5188, Y: 2015, Dir: 7})
 	aiMPath = append(aiMPath, monster.AIEndPoint{X: 5088, Y: 2015, Dir: 5})
 	t.MonsterAI[2].SetAIPath(aiMPath, 100)
 
 	t.MonsterAI[3] = monster.NewMonsterAI(5130, 2015, 0, 4, t.Image)
 	t.MonsterAI[3].RepeatedImages(t.MonsterAI[0].Plist_sheet, t.MonsterAI[0].Plist_png)
-	aiMPath = make([]monster.AIEndPoint, 2)
+	aiMPath = make([]monster.AIEndPoint, 0, 2)
 	aiMPath = append(aiMPath, monster.AIEndPoint{X: 5198, Y: 2015, Dir: 7})
 	aiMPath = append(aiMPath, monster.AIEndPoint{X: 5130, Y: 2015, Dir: 5})
 	t.MonsterAI[3].SetAIPath(aiMPath, 100)
@@ -201,10 +201,12 @@ func (t *TownE1) LoadXyList() {
 func (t *TownE1) RenderDropItems(screen *ebiten.Image, offsetX, offsetY float64, playX, playY float64, mx, my int) {
 	sum := 0
 	//掉落物品
+	op := &ebiten.DrawImageOptions{}
+	opContent := &ebiten.DrawImageOptions{}
 	for i := 0; i < len(t.dropItemsList); i++ {
 		//物品
-		op := &ebiten.DrawImageOptions{}
-		opContent := &ebiten.DrawImageOptions{}
+		*op = ebiten.DrawImageOptions{}
+		*opContent = ebiten.DrawImageOptions{}
 		op.GeoM.Translate(t.dropItemsList[i].pos.x+offsetX, t.dropItemsList[i].pos.y+offsetY)
 		screen.DrawImage(t.dropAnm[16], op)
 		//掉落物品介绍文
@@ -251,15 +253,16 @@ func (t *TownE1) SortLayer(mapX, mapY int) {
 func (t *TownE1) Render(screen *ebiten.Image, frameIndexFor20, frameIndexFor12 int, offsetX, offsetY float64) {
 
 	//普通火台
+	shadowOp := &ebiten.DrawImageOptions{}
 	for i, k := range t.op {
 		if i <= 14 {
 			//shadow
-			op := &ebiten.DrawImageOptions{}
-			op.GeoM.Rotate(-0.5)
-			op.GeoM.Scale(1, 0.5)
-			op.ColorM.Scale(0, 0, 0, 1)
-			op.GeoM.Translate(float64(t.xyPos[i].x)+offsetX-50, float64(t.xyPos[i].y)+offsetY+50)
-			screen.DrawImage(t.anmiList[frameIndexFor20], op)
+			*shadowOp = ebiten.DrawImageOptions{}
+			shadowOp.GeoM.Rotate(-0.5)
+			shadowOp.GeoM.Scale(1, 0.5)
+			shadowOp.ColorM.Scale(0, 0, 0, 1)
+			shadowOp.GeoM.Translate(float64(t.xyPos[i].x)+offsetX-50, float64(t.xyPos[i].y)+offsetY+50)
+			screen.DrawImage(t.anmiList[frameIndexFor20], shadowOp)
 			//
 			k.GeoM.Reset()
 			k.GeoM.Translate(float64(t.xyPos[i].x)+offsetX, float64(t.xyPos[i].y)+offsetY)
@@ -329,10 +332,10 @@ func (t *TownE1) GetCellXY(x, y int) (float64, float64, error) {
 
 //播放丢物品动画
 func (t *TownE1) PlayDropItemAnm(screen *ebiten.Image, x, y float64, name string, countsFor17 int) bool {
-	op := &ebiten.DrawImageOptions{}
+	op := ebiten.DrawImageOptions{}
 	op.Filter = ebiten.FilterLinear
 	op.GeoM.Translate(float64(tools.LAYOUTX/2-220), float64(tools.LAYOUTY/2)-50)
-	screen.DrawImage(t.dropAnm[countsFor17], op)
+	screen.DrawImage(t.dropAnm[countsFor17], &op)
 	//判断是否掉落动画最后一帧
 	if countsFor17 == 16 {
 		t.InsertOnLoadItesm(name, x, y)
@@ -555,6 +558,7 @@ func (t *TownE1) LoadMap() {
 //渲染地图的建筑
 func (t *TownE1) RenderWall(screen *ebiten.Image, offsetX, offsetY float64) {
 	//补图
+	op := &ebiten.DrawImageOptions{}
 	sumX := 0
 	startY := 0
 	for i := 0; i < status.Config.ReadMapSizeHeight; i++ {
@@ -570,7 +574,7 @@ func (t *TownE1) RenderWall(screen *ebiten.Image, offsetX, offsetY float64) {
 			if j > status.Config.MapTitleX-status.Config.MapZoom && j < status.Config.MapTitleX+status.Config.MapZoom && i > status.Config.MapTitleY-status.Config.MapZoom && i < status.Config.MapTitleY+status.Config.MapZoom {
 				s := t.Img_Wall_Add[i][j].Img
 				if s != nil {
-					op := &ebiten.DrawImageOptions{}
+					*op = ebiten.DrawImageOptions{}
 					op.GeoM.Translate(3280+float64(i)*(-80)+float64(sumX)+offsetX, float64(startY)+float64(j)*40+offsetY+float64(t.Img_Wall_Add[i][j].H))
 					op.GeoM.Scale(Scale, Scale)
 					screen.DrawImage(s, op)

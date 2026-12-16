@@ -80,8 +80,7 @@ func (u *UI) LoadGameImages() {
 
 	name = "skill_btn"
 	u.AddComponent(QuickCreate(204, 441, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
-		if !isClick {
-			isClick = true
+		if isClick.CompareAndSwap(false, true) {
 			go func() {
 				//减血
 				u.DeleHP(10)
@@ -89,13 +88,12 @@ func (u *UI) LoadGameImages() {
 				i.(*Sprite).imagesName = "skill_btn_down"
 				time.Sleep(tools.CLOSEBTNSLEEP)
 				i.(*Sprite).imagesName = on
-				isClick = false
+				isClick.Store(false)
 			}()
 		}
 	}, true), tools.ISNORCOM)
 	u.AddComponent(QuickCreate(562, 441, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
-		if !isClick {
-			isClick = true
+		if isClick.CompareAndSwap(false, true) {
 			go func() {
 				//减蓝
 				u.DeleMP(10)
@@ -103,7 +101,7 @@ func (u *UI) LoadGameImages() {
 				i.(*Sprite).imagesName = "skill_btn_down"
 				time.Sleep(tools.CLOSEBTNSLEEP)
 				i.(*Sprite).imagesName = on
-				isClick = false
+				isClick.Store(false)
 			}()
 		}
 	}, true), tools.ISNORCOM)
@@ -111,8 +109,7 @@ func (u *UI) LoadGameImages() {
 	//注册跑步走路动作切换
 	name = "walk_button"
 	u.AddComponent(QuickCreate(254, 451, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
-		if !isClick {
-			isClick = true
+		if isClick.CompareAndSwap(false, true) {
 			go func() {
 				if status.Config.IsWalk {
 					i.(*Sprite).imagesName = "walk_button_down"
@@ -125,7 +122,7 @@ func (u *UI) LoadGameImages() {
 					i.(*Sprite).imagesName = "walk_button"
 					status.Config.IsWalk = true
 				}
-				isClick = false
+				isClick.Store(false)
 			}()
 		}
 	}, true), tools.ISNORCOM)
@@ -152,8 +149,7 @@ func (u *UI) LoadGameImages() {
 	//关闭装备栏按钮
 	name = "close_btn_on"
 	u.AddComponent(QuickCreate(414, 384, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
-		if !isClick {
-			isClick = true
+		if isClick.CompareAndSwap(false, true) {
 			go func() {
 				on := i.(*Sprite).imagesName
 				i.(*Sprite).imagesName = "close_btn_down"
@@ -178,7 +174,7 @@ func (u *UI) LoadGameImages() {
 				status.Config.PLAYERCENTERX = 395
 				//恢复地图偏移
 				u.mapManage.ChangeMapTranslate(200, 0)
-				isClick = false
+				isClick.Store(false)
 			}()
 		}
 	}, true), tools.ISHIDDEN)
@@ -250,8 +246,7 @@ func (u *UI) LoadGameImages() {
 	//注册mini板打开按钮
 	name = "open_minipanel_btn"
 	u.AddComponent(QuickCreate(390, 443, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
-		if !isClick {
-			isClick = true
+		if isClick.CompareAndSwap(false, true) {
 			go func() {
 				if status.Config.OpenMiniPanel {
 					u.setHidden(tools.ISMINICOM)
@@ -264,7 +259,7 @@ func (u *UI) LoadGameImages() {
 					time.Sleep(tools.CLOSEBTNSLEEP)
 					i.(*Sprite).imagesName = "open_minipanel_btn"
 				}
-				isClick = false
+				isClick.Store(false)
 			}()
 		}
 	}, true), tools.ISNORCOM)
@@ -282,8 +277,7 @@ func (u *UI) LoadGameImages() {
 	baseX += float64(X) + 4
 	name = "mini_menu_eq"
 	u.AddComponent(QuickCreate(baseX, 410, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
-		if !isClick {
-			isClick = true
+		if isClick.CompareAndSwap(false, true) {
 			go func() {
 				on := i.(*Sprite).imagesName
 				if !status.Config.OpenBag {
@@ -312,7 +306,7 @@ func (u *UI) LoadGameImages() {
 				time.Sleep(tools.CLOSEBTNSLEEP)
 				i.(*Sprite).imagesName = on
 				u.SetDisplay(tools.ISHIDDEN)
-				isClick = false
+				isClick.Store(false)
 			}()
 		}
 	}, true), tools.ISMINICOM)

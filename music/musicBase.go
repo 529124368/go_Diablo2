@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"embed"
 	"game/tools"
+	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2/audio"
 	"github.com/hajimehoshi/ebiten/v2/audio/mp3"
@@ -22,6 +23,7 @@ type MusicBGM struct {
 	AudioMusicScencePool []scenceMusic //场景音乐池
 	AudioContBGM         *audio.Player
 	BgmMusicName         string
+	mu                   sync.Mutex // 保护音乐池与播放器的并发访问
 }
 
 func NewMusicBGM(images *embed.FS) *MusicBGM {
@@ -37,63 +39,77 @@ func NewMusicBGM(images *embed.FS) *MusicBGM {
 
 //播放背景音乐
 func (m *MusicBGM) PlayBGMusic(name string, ty int) {
-	if name != m.BgmMusicName {
-		if m.AudioContBGM != nil {
-			m.AudioContBGM.Close()
+	go func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if name != m.BgmMusicName {
+			if m.AudioContBGM != nil {
+				m.AudioContBGM.Close()
+				m.AudioContBGM = nil
+			}
+			var ss *audio.Player
+			switch ty {
+			case tools.MUSICMP3:
+				s := m.LoadMp3(name)
+				if s == nil {
+					return
+				}
+				ss, _ = cont.NewPlayer(s)
+			case tools.MUSICWAV:
+				s := m.LoadWav(name)
+				if s == nil {
+					return
+				}
+				ss, _ = cont.NewPlayer(s)
+			}
+			if ss == nil {
+				return
+			}
+			m.AudioContBGM = ss
+			m.BgmMusicName = name
+			ss.Play()
+		} else if m.AudioContBGM != nil {
+			m.AudioContBGM.Rewind()
+			m.AudioContBGM.Play()
 		}
-		switch ty {
-		case tools.MUSICMP3:
-			go func() {
-				ss := m.LoadMp3(name)
-				m.AudioContBGM, _ = cont.NewPlayer(ss)
-				m.AudioContBGM.Play()
-			}()
-		case tools.MUSICWAV:
-			go func() {
-				ss := m.LoadWav(name)
-				m.AudioContBGM, _ = cont.NewPlayer(ss)
-				m.AudioContBGM.Play()
-			}()
-		}
-	} else {
-		m.AudioContBGM.Rewind()
-		m.AudioContBGM.Play()
-	}
+	}()
 }
 
 //播放场景音乐
 func (m *MusicBGM) PlayMusic(name string, ty int) {
-	if !m.checkIsScenceMusicAtPlay(name) {
-		//判断是否加载过得音乐
+	go func() {
+		m.mu.Lock()
+		defer m.mu.Unlock()
+		if m.checkIsScenceMusicAtPlay(name) {
+			return
+		}
+		//判断是否加载过此音乐
+		if j := m.getPool(name); j != nil {
+			j.Rewind()
+			j.Play()
+			return
+		}
+		var n *audio.Player
 		switch ty {
 		case tools.MUSICMP3:
-			go func() {
-				j := m.getPool(name)
-				if j != nil {
-					j.Rewind()
-					j.Play()
-				} else {
-					ss := m.LoadMp3(name)
-					n, _ := cont.NewPlayer(ss)
-					n.Play()
-					m.pushPool(name, n)
-				}
-			}()
+			ss := m.LoadMp3(name)
+			if ss == nil {
+				return
+			}
+			n, _ = cont.NewPlayer(ss)
 		case tools.MUSICWAV:
-			go func() {
-				j := m.getPool(name)
-				if j != nil {
-					j.Rewind()
-					j.Play()
-				} else {
-					ss := m.LoadWav(name)
-					n, _ := cont.NewPlayer(ss)
-					n.Play()
-					m.pushPool(name, n)
-				}
-			}()
+			ss := m.LoadWav(name)
+			if ss == nil {
+				return
+			}
+			n, _ = cont.NewPlayer(ss)
 		}
-	}
+		if n == nil {
+			return
+		}
+		n.Play()
+		m.pushPool(name, n)
+	}()
 }
 
 func (m *MusicBGM) pushPool(name string, a *audio.Player) {
@@ -112,41 +128,73 @@ func (m *MusicBGM) getPool(name string) *audio.Player {
 	return nil
 }
 func (m *MusicBGM) checkIsScenceMusicAtPlay(name string) bool {
+	alive := m.AudioMusicScencePool[:0]
+	playing := false
 	for _, v := range m.AudioMusicScencePool {
+		if v.cont == nil {
+			continue
+		}
 		if v.name != name && v.cont.IsPlaying() {
 			v.cont.Close()
+			continue // 已关闭的播放器移出池，避免下次复用到失效实例
 		}
+		alive = append(alive, v)
 		if v.name == name && v.cont.IsPlaying() {
-			return true
+			playing = true
 		}
 	}
-	return false
+	m.AudioMusicScencePool = alive
+	return playing
 }
 
 //MP3
 func (m *MusicBGM) LoadMp3(name string) *mp3.Stream {
-	bgm, _ := m.asset.ReadFile("resource/BGM/" + name)
-	ss, _ := mp3.DecodeWithSampleRate(musicRate, bytes.NewReader(bgm))
+	bgm, err := m.asset.ReadFile("resource/BGM/" + name)
+	if err != nil {
+		return nil
+	}
+	ss, err := mp3.DecodeWithSampleRate(musicRate, bytes.NewReader(bgm))
+	if err != nil {
+		return nil
+	}
 	return ss
 }
 
 //Wav
 func (m *MusicBGM) LoadWav(name string) *wav.Stream {
-	bgm, _ := m.asset.ReadFile("resource/BGM/" + name)
-	ss, _ := wav.DecodeWithSampleRate(musicRate, bytes.NewReader(bgm))
+	bgm, err := m.asset.ReadFile("resource/BGM/" + name)
+	if err != nil {
+		return nil
+	}
+	ss, err := wav.DecodeWithSampleRate(musicRate, bytes.NewReader(bgm))
+	if err != nil {
+		return nil
+	}
 	return ss
 }
 
 //关闭音乐
 func (m *MusicBGM) CloseBGMusic() {
-	m.AudioContBGM.Close()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.AudioContBGM != nil {
+		m.AudioContBGM.Close()
+		m.AudioContBGM = nil
+	}
+	m.BgmMusicName = ""
 }
 
 //停止音乐
 func (m *MusicBGM) PauseBGMusic() {
-	m.AudioContBGM.Pause()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.AudioContBGM != nil {
+		m.AudioContBGM.Pause()
+	}
 }
 
 func (m *MusicBGM) IsPlayingBGMusic() bool {
-	return m.AudioContBGM.IsPlaying()
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return m.AudioContBGM != nil && m.AudioContBGM.IsPlaying()
 }

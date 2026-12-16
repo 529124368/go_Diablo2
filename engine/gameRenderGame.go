@@ -75,9 +75,14 @@ func (g *Game) changeScenceGameUpdate() {
 	g.player.MouseX = mouseX
 	g.player.MouseY = mouseY
 
-	//鼠标滚轮控制
-	if _, x := ebiten.Wheel(); x != 0 {
-		status.Config.MapZoom += int(x)
+	//鼠标滚轮控制（限制缩放范围，避免缩到过小导致地图不可见）
+	if _, wy := ebiten.Wheel(); wy != 0 {
+		status.Config.MapZoom += int(wy)
+		if status.Config.MapZoom < 4 {
+			status.Config.MapZoom = 4
+		} else if status.Config.MapZoom > 16 {
+			status.Config.MapZoom = 16
+		}
 	}
 
 	//控制玩家

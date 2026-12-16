@@ -55,6 +55,7 @@ func (m *MapBase) ChangeMapTranslate(x, y float64) {
 //渲染地图的地砖
 func (m *MapBase) RenderFloor(screen *ebiten.Image, offsetX, offsetY float64) {
 	//floor
+	op := &ebiten.DrawImageOptions{}
 	sumX := 0
 	startY := 0
 	for i := 0; i < status.Config.ReadMapSizeHeight; i++ {
@@ -74,7 +75,7 @@ func (m *MapBase) RenderFloor(screen *ebiten.Image, offsetX, offsetY float64) {
 					m.Img_Floor[i][j] = s
 				}
 				if s != nil {
-					op := &ebiten.DrawImageOptions{}
+					*op = ebiten.DrawImageOptions{}
 					op.GeoM.Translate(3280+float64(i)*(-80)+float64(sumX)+offsetX, float64(startY)+float64(j)*40+offsetY)
 					op.GeoM.Scale(Scale, Scale)
 					screen.DrawImage(s, op)
@@ -87,6 +88,7 @@ func (m *MapBase) RenderFloor(screen *ebiten.Image, offsetX, offsetY float64) {
 //渲染地图的建筑
 func (m *MapBase) RenderWall(screen *ebiten.Image, offsetX, offsetY float64) {
 	//wall
+	op := &ebiten.DrawImageOptions{}
 	sumX := 0
 	startY := 0
 	for i := 0; i < status.Config.ReadMapSizeHeight; i++ {
@@ -107,7 +109,7 @@ func (m *MapBase) RenderWall(screen *ebiten.Image, offsetX, offsetY float64) {
 					m.Img_Wall[i][j].H = h
 				}
 				if s != nil {
-					op := &ebiten.DrawImageOptions{}
+					*op = ebiten.DrawImageOptions{}
 					op.GeoM.Translate(3280+float64(i)*(-80)+float64(sumX)+offsetX, float64(startY)+float64(j)*40+offsetY+float64(m.Img_Wall[i][j].H))
 					op.GeoM.Scale(Scale, Scale)
 					screen.DrawImage(s, op)

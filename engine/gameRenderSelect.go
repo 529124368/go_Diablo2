@@ -36,31 +36,31 @@ func (g *Game) ChangeScenceSelectUpdate() {
 //Draw Select Scence
 func (g *Game) ChangeScenceSelectDraw(screen *ebiten.Image) {
 	//背景图
-	opm := new(ebiten.DrawImageOptions)
+	opm := ebiten.DrawImageOptions{}
 	opm.GeoM.Translate(0, 0)
 	opm.GeoM.Scale(1, 0.8)
-	screen.DrawImage(g.ui.GetSelectBGImage(), opm)
+	screen.DrawImage(g.ui.GetSelectBGImage(), &opm)
 	//Draw UI
 	g.ui.DrawUI(screen, mouseX, mouseY)
 	//Draw Fire 场景火堆
 	name := "fire_" + strconv.Itoa(counts)
 	fire, _, _ := g.ui.GetAnimator(tools.PlistN, name)
 	if fire != nil {
-		opf := &ebiten.DrawImageOptions{}
+		opf := ebiten.DrawImageOptions{}
 		opf.Filter = ebiten.FilterLinear
 		opf.GeoM.Translate(350, 375)
 		opf.CompositeMode = ebiten.CompositeModeLighter
 		opf.GeoM.Scale(1, 0.7)
-		screen.DrawImage(fire, opf)
+		screen.DrawImage(fire, &opf)
 	}
 
 	//Draw Role 野蛮人战士
 	name = "ba_" + strconv.Itoa(counts)
 	ba, _, _ := g.ui.GetAnimator(tools.PlistR, name)
-	opBa := &ebiten.DrawImageOptions{}
+	opBa := ebiten.DrawImageOptions{}
 	opBa.Filter = ebiten.FilterLinear
 	opBa.GeoM.Translate(356, 120)
-	screen.DrawImage(ba, opBa)
+	screen.DrawImage(ba, &opBa)
 
 	//Draw Debug
 	if status.Config.DisPlayDebugInfo {

@@ -44,21 +44,21 @@ func (g *Game) ChangeScenceLoginDraw(screen *ebiten.Image) {
 	//Draw Logo Left
 	name := "logoFireLeft_" + strconv.Itoa(counts)
 	left, _, _ := g.ui.GetAnimator(tools.PlistN, name)
-	opLo := &ebiten.DrawImageOptions{}
+	opLo := ebiten.DrawImageOptions{}
 	opLo.Filter = ebiten.FilterLinear
 	opLo.GeoM.Translate(220, 0)
 	opLo.CompositeMode = ebiten.CompositeModeLighter
 	opLo.GeoM.Scale(1, 0.7)
-	screen.DrawImage(left, opLo)
+	screen.DrawImage(left, &opLo)
 	//Draw Logo Right
 	name = "logoFireRight_" + strconv.Itoa(counts)
 	right, _, _ := g.ui.GetAnimator(tools.PlistN, name)
-	opRo := &ebiten.DrawImageOptions{}
+	opRo := ebiten.DrawImageOptions{}
 	opRo.Filter = ebiten.FilterLinear
 	opRo.GeoM.Translate(float64(220+right.Bounds().Size().X), 0)
 	opRo.CompositeMode = ebiten.CompositeModeLighter
 	opRo.GeoM.Scale(1, 0.7)
-	screen.DrawImage(right, opRo)
+	screen.DrawImage(right, &opRo)
 	if status.Config.DisPlayDebugInfo {
 		//Draw Debug
 		ebitenutil.DebugPrint(screen, fmt.Sprintf("FPS %d\nmouse position %d,%d\n",

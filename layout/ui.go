@@ -16,6 +16,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/fzipp/texturepacker"
@@ -28,7 +29,7 @@ var (
 	selectSenceBg              *ebiten.Image
 	plist_png, plist_R_png     *ebiten.Image
 	plist_sheet, plist_R_sheet *texturepacker.SpriteSheet
-	isClick                    bool = false
+	isClick                    atomic.Bool
 	MouseIcon, MouseIconTake   *ebiten.Image
 	mouseIconCopy              *ebiten.Image // 保存拿起物品前的鼠标图标（指针，避免复制含锁的 Image 值）
 	PHp                        *ebiten.Image //玩家HP
@@ -248,16 +249,16 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 				if v.contentIsDisplay {
 					screen.DrawImage(v.imageContent, v.opContent)
 					//Draw Text
-					u.fCont.Render(screen, 1, int(v.imagex)-20, int(v.imagey)+50, "属性:xx\n攻击:+2\n敏捷:+4", 7.2, 150, color.RGBA{R: 255, G: 255, B: 255, A: 255})
+					u.fCont.Render(screen, 1, int(v.imagex)-20, int(v.imagey)+50, v.desc, 7.2, 150, color.RGBA{R: 255, G: 255, B: 255, A: 255})
 				}
 			}
 		}
 	}
 	//玩家血条显示
 	if status.Config.CurrentGameScence == tools.GAMESCENESTART {
-		hop := new(ebiten.DrawImageOptions)
+		hop := ebiten.DrawImageOptions{}
 		hop.GeoM.Translate(float64(status.Config.PLAYERCENTERX-25), float64(status.Config.PLAYERCENTERY-60))
-		screen.DrawImage(PHp, hop)
+		screen.DrawImage(PHp, &hop)
 	}
 
 	//显示技能Icon
@@ -274,13 +275,13 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 
 		// }
 		if u.JoyStickright.Dir != -1 {
-			hop := new(ebiten.DrawImageOptions)
+			hop := ebiten.DrawImageOptions{}
 			hop.GeoM.Scale(0.15, 0.15)
 			w, h := SkillIcon.Size()
 			hop.GeoM.Translate(-float64(w)*0.15/2, -float64(h)*0.15)
 			hop.GeoM.Rotate(u.JoyStickright.Dir * math.Pi / 180)
 			hop.GeoM.Translate(float64(tools.LAYOUTX/2), float64(tools.LAYOUTY/2))
-			screen.DrawImage(SkillIcon, hop)
+			screen.DrawImage(SkillIcon, &hop)
 		}
 
 		//摇杆
@@ -293,7 +294,7 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 // 事件轮询
 func (u *UI) EventLoop(mouseX, mouseY int) {
 
-	if controller.MouseleftPress() {
+	if controller.MouseOnceLeftPress() {
 		//普通UI事件轮询
 		for _, v := range u.Compents {
 			if v.hasEvent == 1 && v.isDisplay {
@@ -336,6 +337,25 @@ func (u *UI) EventLoop(mouseX, mouseY int) {
 		}
 	}
 
+}
+
+// IsPointerOverUI 判断鼠标是否位于可交互的 UI 控件上（按钮或背包物品）。
+func (u *UI) IsPointerOverUI(x, y int) bool {
+	for _, v := range u.Compents {
+		if v.hasEvent == 1 && v.isDisplay &&
+			x >= v.clickMinX && x <= v.clickMaxX && y >= v.clickMinY && y <= v.clickMaxY {
+			return true
+		}
+	}
+	if status.Config.OpenBag {
+		for _, v := range u.ItemsCompents {
+			if v.hasEvent == 1 && v.clickMaxX > v.clickMinX && v.clickMaxY > v.clickMinY &&
+				x > v.clickMinX && x < v.clickMaxX && y > v.clickMinY && y < v.clickMaxY {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // 添加物品到包裹 or 装备栏
@@ -494,8 +514,7 @@ func (u *UI) InsertToEquip(mousex, mousey int, itemName string) bool {
 func (u *UI) ItemsEvent() func(i interfaces.SpriteInterface, x, y int) {
 	//注册监听
 	item_event := func(i interfaces.SpriteInterface, x, y int) {
-		if !isClick {
-			isClick = true
+		if isClick.CompareAndSwap(false, true) {
 			go func() {
 				if !status.Config.IsTakeItem {
 					//拿起物品flag设置
@@ -574,7 +593,7 @@ func (u *UI) ClearTempBag() string {
 	status.Config.Mouseoffset = 500
 	go func() {
 		time.Sleep(tools.CLOSEBTNSLEEP)
-		isClick = false
+		isClick.Store(false)
 		status.Config.IsTakeItem = false
 		status.Config.IsDropDeal = false
 	}()

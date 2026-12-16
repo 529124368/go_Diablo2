@@ -3,6 +3,7 @@ package layout
 import (
 	"game/interfaces"
 	"image/color"
+	"strings"
 
 	"github.com/fzipp/texturepacker"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -25,6 +26,7 @@ type SpriteItems struct {
 	imageContent     *ebiten.Image            //物品介绍文坐标
 	bgIsDisplay      bool                     //背景图是否显示
 	contentIsDisplay bool                     //装备描述是否显示
+	desc             string                   //物品悬停提示文案
 	bgColor          *RGBColor
 	touchEvent       func(i interfaces.SpriteInterface, x, y int)
 	clickEvent       func(i interfaces.SpriteInterface, x, y int)
@@ -135,7 +137,51 @@ func QuickCreateItems(x, y float64, name string, sheet *texturepacker.SpriteShee
 		}
 
 	}
+	//悬挂提示文案：显示物品真实名称，替换原来的占位文本
+	op.desc = "物品：" + itemLabel(name)
 	//保存图片
 	op.AddImage(name)
 	return op
+}
+
+// itemLabel 把物品图集名转换为可读的中文名称（忽略 -1、-2 之类序号）。
+func itemLabel(name string) string {
+	base := name
+	if i := strings.IndexByte(base, '-'); i > 0 {
+		base = base[:i]
+	}
+	switch base {
+	case "HP0":
+		return "回血药水"
+	case "MP0":
+		return "回蓝药水"
+	case "sword":
+		return "剑"
+	case "chuizi":
+		return "锤"
+	case "futou":
+		return "斧"
+	case "dun":
+		return "盾牌"
+	case "body":
+		return "铠甲"
+	case "head":
+		return "头盔"
+	case "hand":
+		return "手套"
+	case "shose":
+		return "靴子"
+	case "blet":
+		return "腰带"
+	case "neck":
+		return "项链"
+	case "ring":
+		return "戒指"
+	case "book":
+		return "技能书"
+	case "box":
+		return "宝箱"
+	default:
+		return name
+	}
 }

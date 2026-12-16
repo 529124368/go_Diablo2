@@ -68,50 +68,49 @@ func (p *Player) LoadImages(name, path string, num uint8) {
 
 // 暗黑破坏神 16方位 移动 鼠标控制
 func (p *Player) GetMouseController(dir uint8, dx, dy, dis float64, count *int) {
-	if p.FlagCanAction {
-		speed := 0.0
-		//判断是否走路
-		if status.Config.IsWalk && (p.Direction != dir || p.State != tools.Walk) {
-			speed = tools.SPEED
-			p.SetPlayerState(tools.Walk, dir)
-		}
-		if !status.Config.IsWalk && (p.Direction != dir || p.State != tools.RUN) {
-			speed = tools.SPEED_RUN
-			p.SetPlayerState(tools.RUN, dir)
-		}
-		//移动判断
-		moveX, moveY := tools.CalculateSpeed(dir, speed, dx, dy, dis)
-		if p.CanWalk(moveX, moveY, dir) {
-			//相机偏移
-			status.Config.CamerOffsetX -= moveX
-			status.Config.CamerOffsetY -= moveY
-			//玩家偏移
-			p.Y += moveY
-			p.X += moveX
-			//网络  %2 通过加大数字可以降低网服务器发送消息频率
-			if status.Config.IsNetPlay && *count%2 == 0 {
-				//网络
-				act := ""
-				if !status.Config.IsWalk {
-					act = "r"
-				} else {
-					act = "w"
-				}
-				ps := &pb.Player{
-					Name:  p.PlayerName,
-					X:     p.X,
-					Y:     p.Y,
-					Dir:   uint32(p.NewDir),
-					State: act,
-				}
-				p.WsCon.SendMessage(true, "@@Move", "", "", ps)
+	if !p.FlagCanAction {
+		return
+	}
+	// 每帧都要有非零速度：原实现只在“方向/状态变化时”赋值，
+	// 同方向连续移动时速度会掉成 0，造成走两步就停的顿挫感。
+	speed := tools.SPEED
+	wantState := tools.Walk
+	if !status.Config.IsWalk {
+		speed = tools.SPEED_RUN
+		wantState = tools.RUN
+	}
+	if p.Direction != dir || p.State != wantState {
+		p.SetPlayerState(wantState, dir)
+	}
+	//移动判断
+	moveX, moveY := tools.CalculateSpeed(dir, speed, dx, dy, dis)
+	if p.CanWalk(moveX, moveY, dir) {
+		//相机偏移
+		status.Config.CamerOffsetX -= moveX
+		status.Config.CamerOffsetY -= moveY
+		//玩家偏移
+		p.Y += moveY
+		p.X += moveX
+		//网络  %2 通过加大数字可以降低网服务器发送消息频率
+		if status.Config.IsNetPlay && *count%2 == 0 {
+			//网络
+			act := "w"
+			if !status.Config.IsWalk {
+				act = "r"
 			}
-		} else {
-			p.NewpositonX = 0
-			p.NewpositonY = 0
-			status.Config.CalculateEnd = false
+			ps := &pb.Player{
+				Name:  p.PlayerName,
+				X:     p.X,
+				Y:     p.Y,
+				Dir:   uint32(p.NewDir),
+				State: act,
+			}
+			p.WsCon.SendMessage(true, "@@Move", "", "", ps)
 		}
-
+	} else {
+		p.NewpositonX = 0
+		p.NewpositonY = 0
+		status.Config.CalculateEnd = false
 	}
 }
 
@@ -176,6 +175,15 @@ func (p *Player) StopMove() {
 
 // 改变方向
 func (p *Player) ChangeDir() {
+	// 移动过程中不做原地转体动画，直接面向目标方向，避免转体导致的移动停顿
+	if p.NewpositonX != 0 && p.NewpositonY != 0 && p.State != tools.ATTACK && p.State != tools.SkILL {
+		status.Config.CalculateEnd = false
+		p.turnLoOp = 0
+		// 保持 NewDir 为期望移动方向，直接同步当前朝向
+		p.Direction = p.NewDir
+		p.OldDirection = p.NewDir
+		return
+	}
 	//非攻击和放技能的情况下需要进行转体动画
 	if p.State != tools.ATTACK && p.State != tools.SkILL {
 		if !status.Config.CalculateEnd {
@@ -278,6 +286,11 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 				}
 			}
 
+			//点击UI控件（按钮/背包物品）时不触发角色移动
+			if p.uiContr != nil && p.uiContr.IsPointerOverUI(p.MouseX, p.MouseY) {
+				p.FlagCanAction = false
+			}
+
 			//移动
 			if p.FlagCanAction {
 				//计算新的位置
@@ -285,41 +298,39 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 			}
 		}
 	}
-	//玩家移动监听
-	p.PlayerMove(count)
-
-	//攻击和技能
-	if !p.FlagCanAction {
-		//普通攻击
-		if controller.MouseRightPress() && !status.Config.IsTakeItem {
-			if p.State != tools.ATTACK {
-				p.Counts = 0
-			}
-			p.SetPlayerState(tools.ATTACK, dir)
-			//网络
-			if status.Config.IsNetPlay && *count%2 == 0 {
-				act := "act"
-				ps := &pb.Player{
-					Name:  p.PlayerName,
-					X:     p.X,
-					Y:     p.Y,
-					Dir:   uint32(p.Direction),
-					State: act,
-				}
-				p.WsCon.SendMessage(true, "@@Attack", "", "", ps)
-			}
+	//攻击和技能：出招立即中断移动，响应更跟手
+	if controller.MouseRightPress() && !status.Config.IsTakeItem {
+		p.StopMove()
+		if p.State != tools.ATTACK {
+			p.Counts = 0
 		}
-		//技能
-		if controller.MousePressF1() && !status.Config.IsTakeItem {
-			//音乐
-			p.music.PlayMusic("File00002184.wav", tools.MUSICWAV)
-			//g.player.SkillName = "狂风"
-			if p.State != tools.SkILL {
-				p.Counts = 0
+		p.SetPlayerState(tools.ATTACK, dir)
+		//网络
+		if status.Config.IsNetPlay && *count%2 == 0 {
+			act := "act"
+			ps := &pb.Player{
+				Name:  p.PlayerName,
+				X:     p.X,
+				Y:     p.Y,
+				Dir:   uint32(p.Direction),
+				State: act,
 			}
-			p.SetPlayerState(tools.SkILL, dir)
+			p.WsCon.SendMessage(true, "@@Attack", "", "", ps)
 		}
 	}
+	//技能
+	if controller.MousePressF1() && !status.Config.IsTakeItem {
+		p.StopMove()
+		if p.State != tools.SkILL {
+			p.Counts = 0
+			//进入技能状态时播放一次音效，避免按住F1每帧重复播放
+			p.music.PlayMusic("File00002184.wav", tools.MUSICWAV)
+		}
+		p.SetPlayerState(tools.SkILL, dir)
+	}
+
+	//玩家移动监听（出招时目标点已清空，不会继续位移）
+	p.PlayerMove(count)
 }
 
 // 渲染角色

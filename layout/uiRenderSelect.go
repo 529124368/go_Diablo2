@@ -19,8 +19,7 @@ func (u *UI) LoadGameCharaSelectImages() {
 	selectSenceBg = mgUI
 	//游戏开始按钮
 	op := QuickCreate(1250, 850, "startGameButton", plist_sheet, 0, func(i interfaces.SpriteInterface) {
-		if !isClick {
-			isClick = true
+		if isClick.CompareAndSwap(false, true) {
 			go func() {
 				on := i.(*Sprite).imagesName
 				i.(*Sprite).imagesName = "startGameButton_down"
@@ -31,7 +30,7 @@ func (u *UI) LoadGameCharaSelectImages() {
 				status.Config.ChangeScenceFlg = true
 				status.Config.CurrentGameScence = tools.GAMESCENEOPENDOOR
 				status.Config.ChangeScenceFlg = false
-				isClick = false
+				isClick.Store(false)
 			}()
 		}
 	}, false)
