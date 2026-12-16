@@ -12,7 +12,6 @@ import (
 	"game/status"
 	"game/storage"
 	"game/tools"
-	"runtime"
 
 	"github.com/gorilla/websocket"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -88,7 +87,6 @@ func (g *Game) StartEngine() {
 	//UI 初始化
 	g.font_style.LoadFont("resource/font/pf_normal.ttf")
 	g.ui.LoadGameLoginImages()
-	runtime.GC()
 }
 
 // 关闭所有连接

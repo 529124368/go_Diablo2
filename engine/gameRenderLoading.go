@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"game/status"
 	"game/tools"
-	"runtime"
 	"strconv"
 	"sync"
 
@@ -14,7 +13,7 @@ import (
 
 var clearFlg = false
 
-//Draw OpenDoor Scence
+// Draw OpenDoor Scence
 func (g *Game) ChangeScenceOpenDoorDraw(screen *ebiten.Image) {
 	if !status.Config.DoorCountFlg {
 		counts = 0
@@ -33,7 +32,7 @@ func (g *Game) ChangeScenceOpenDoorDraw(screen *ebiten.Image) {
 	}
 }
 
-//Draw OpenDoor Update
+// Draw OpenDoor Update
 func (g *Game) ChangeScenceOpenDoorUpdate() {
 	if !clearFlg {
 		clearFlg = true
@@ -41,7 +40,6 @@ func (g *Game) ChangeScenceOpenDoorUpdate() {
 			g.ui.GCSelectBGImage()
 			g.ui.ClearSlice(0)
 			g.music.CloseBGMusic()
-			runtime.GC()
 		}()
 	}
 	g.count++
@@ -60,7 +58,6 @@ func (g *Game) ChangeScenceOpenDoorUpdate() {
 			//close music
 			status.Config.MusicIsPlay = false
 			g.ChangeScene("game")
-			runtime.GC()
 			w.Done()
 		}()
 		w.Wait()

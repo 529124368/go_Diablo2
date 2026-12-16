@@ -1,2 +1,4 @@
 /vendor
-go.sum
+# 编译产物与临时运行日志不入库
+*.exe
+run_*.log

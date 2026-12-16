@@ -3,10 +3,7 @@ package main
 import (
 	"game/engine"
 	"log"
-	"os"
-	"runtime"
 	"runtime/debug"
-	"strings"
 
 	"github.com/hajimehoshi/ebiten/v2"
 )
@@ -17,14 +14,11 @@ const (
 )
 
 func main() {
-
-	if strings.Compare(runtime.Version(), "go1.19.5") >= 0 {
-		debug.SetMemoryLimit(300 * 1024 * 1024)
-	}
+	// 设置软内存上限：现代 Go 的 GC 会据此更积极地回收，
+	// 300MB 对纹理资源偏紧张，放宽到 512MB 减少不必要的 GC 抖动。
+	debug.SetMemoryLimit(512 * 1024 * 1024)
 	//设置log级别
 	log.SetFlags(log.Llongfile)
-	//设置渲染方法
-	os.Setenv("EBITEN_GRAPHICS_LIBRARY", "opengl")
 	//配置窗体显示属性
 	ebiten.SetWindowResizingMode(ebiten.WindowResizingModeEnabled)
 	//size
@@ -34,12 +28,14 @@ func main() {
 	//TPS
 	ebiten.SetTPS(60)
 	gameStart := engine.NewGame()
-	if err := ebiten.RunGame(gameStart); err != nil {
-		log.Fatal(err)
-	}
+	// 必须在使用资源前注册 defer，且先于 RunGame；
+	// RunGame 正常返回后再清理连接，避免退出时泄漏。
 	defer func() {
 		if gameStart.Ws != nil {
 			gameStart.CloseCon()
 		}
 	}()
+	if err := ebiten.RunGame(gameStart); err != nil {
+		log.Printf("game exited with error: %v", err)
+	}
 }

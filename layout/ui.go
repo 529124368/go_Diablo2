@@ -30,7 +30,7 @@ var (
 	plist_sheet, plist_R_sheet *texturepacker.SpriteSheet
 	isClick                    bool = false
 	MouseIcon, MouseIconTake   *ebiten.Image
-	mouseIconCopy              ebiten.Image
+	mouseIconCopy              *ebiten.Image // 保存拿起物品前的鼠标图标（指针，避免复制含锁的 Image 值）
 	PHp                        *ebiten.Image //玩家HP
 	SkillIcon                  *ebiten.Image //技能显示
 	opMouse                    *ebiten.DrawImageOptions
@@ -41,7 +41,7 @@ var (
 	MPop                       *ebiten.DrawImageOptions       //蓝条备份
 )
 
-//UI类
+// UI类
 type UI struct {
 	image                       *embed.FS
 	Compents                    []*Sprite       //普通UI存放集合
@@ -84,17 +84,17 @@ func NewUI(images *embed.FS, f *fonts.FontBase, m interfaces.MapInterface, b *st
 	return ui
 }
 
-//获取选择角色的背景图片
+// 获取选择角色的背景图片
 func (u *UI) GetSelectBGImage() *ebiten.Image {
 	return selectSenceBg
 }
 
-//清除选择角色的背景图片
+// 清除选择角色的背景图片
 func (u *UI) GCSelectBGImage() {
 	selectSenceBg = nil
 }
 
-//获取plist的图片大小信息
+// 获取plist的图片大小信息
 func (u *UI) GetImagesSize(types uint8, name string) (int, int, error) {
 	if types == tools.PlistR {
 		return plist_R_sheet.Sprites[name+".png"].SourceSize.X, plist_R_sheet.Sprites[name+".png"].SourceSize.Y, nil
@@ -104,7 +104,7 @@ func (u *UI) GetImagesSize(types uint8, name string) (int, int, error) {
 	return 0, 0, errors.New("has error")
 }
 
-//减血
+// 减血
 func (u *UI) DeleHP(num int) {
 	//u.Compents[1] hard code
 	if DeletedHPSum < 95 {
@@ -116,7 +116,7 @@ func (u *UI) DeleHP(num int) {
 	}
 }
 
-//减蓝
+// 减蓝
 func (u *UI) DeleMP(num int) {
 	//u.Compents[1] hard code
 	if DeletedMPSum < 95 {
@@ -128,7 +128,7 @@ func (u *UI) DeleMP(num int) {
 	}
 }
 
-//图集获取图片
+// 图集获取图片
 func (u *UI) GetAnimator(flg uint8, name string) (*ebiten.Image, int, int) {
 	defer func() {
 		if r := recover(); r != nil {
@@ -143,7 +143,7 @@ func (u *UI) GetAnimator(flg uint8, name string) (*ebiten.Image, int, int) {
 	return nil, 0, 0
 }
 
-//组件注册
+// 组件注册
 func (u *UI) AddComponent(s interfaces.SpriteInterface, ImageType uint8) {
 	if ImageType == tools.ISHIDDEN {
 		//将UI压入通用集合
@@ -164,7 +164,7 @@ func (u *UI) AddComponent(s interfaces.SpriteInterface, ImageType uint8) {
 	}
 }
 
-//显示UI
+// 显示UI
 func (u *UI) SetDisplay(ImageType uint8) {
 	if ImageType == tools.ISHIDDEN {
 		status.Config.OpenBag = true
@@ -180,7 +180,7 @@ func (u *UI) SetDisplay(ImageType uint8) {
 
 }
 
-//隐藏UI
+// 隐藏UI
 func (u *UI) setHidden(ImageType uint8) {
 	if ImageType == tools.ISHIDDEN {
 		status.Config.OpenBag = false
@@ -196,7 +196,7 @@ func (u *UI) setHidden(ImageType uint8) {
 
 }
 
-//清除切片
+// 清除切片
 func (u *UI) ClearSlice(cap int) {
 	u.Compents = make([]*Sprite, 0, cap)
 	u.HiddenCompents = make([]*Sprite, 0, cap/2)
@@ -204,7 +204,7 @@ func (u *UI) ClearSlice(cap int) {
 	u.ItemsCompents = make([]*SpriteItems, 0, 10)
 }
 
-//渲染UI
+// 渲染UI
 func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 	//渲染UI
 	for k, v := range u.Compents {
@@ -290,7 +290,7 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 
 }
 
-//事件轮询
+// 事件轮询
 func (u *UI) EventLoop(mouseX, mouseY int) {
 
 	if controller.MouseleftPress() {
@@ -338,7 +338,7 @@ func (u *UI) EventLoop(mouseX, mouseY int) {
 
 }
 
-//添加物品到包裹 or 装备栏
+// 添加物品到包裹 or 装备栏
 func (u *UI) AddItemToBag(mousex, mousey int, itemName string) bool {
 	//屏幕坐标转换成包裹坐标
 	x := int(mousey-254) / 29
@@ -385,14 +385,14 @@ func (u *UI) AddItemToBag(mousex, mousey int, itemName string) bool {
 	}
 }
 
-//捡取物品到包裹
+// 捡取物品到包裹
 func (u *UI) AddItemToBagByHand(x, y int, itemName string) {
 	xx := 413 + y*29
 	yy := 254 + x*29
 	u.AddComponent(QuickCreateItems(float64(xx), float64(yy), itemName, plist_R_sheet, 1, u.ItemsEvent(), 1, true), tools.ISITEMS)
 }
 
-//从包裹删除物品
+// 从包裹删除物品
 func (u *UI) DelItemFromBag(imageX, imageY int) {
 	//屏幕坐标转换成包裹坐标
 	x := int(imageY-254) / 29
@@ -437,7 +437,7 @@ func (u *UI) DelItemFromBag(imageX, imageY int) {
 	}
 }
 
-//重新绘制鼠标ICON
+// 重新绘制鼠标ICON
 func (u *UI) DrawMouseIcon(screen *ebiten.Image, mouseX, mouseY int) {
 	opMouse.GeoM.Reset()
 	opMouse.Filter = ebiten.FilterLinear
@@ -450,7 +450,7 @@ func (u *UI) DrawMouseIcon(screen *ebiten.Image, mouseX, mouseY int) {
 
 }
 
-//判断是否可以放入装备栏
+// 判断是否可以放入装备栏
 func (u *UI) JudgeCanToEquip(mousex, mousey int, itemName string) bool {
 	x, y, key := u.JudgeIsEquipArea(mousex, mousey)
 	if x != 0 && u.bag.BagLayout[4][key] == "" {
@@ -470,7 +470,7 @@ func (u *UI) JudgeCanToEquip(mousex, mousey int, itemName string) bool {
 	}
 }
 
-//判断是否可以放入装备栏
+// 判断是否可以放入装备栏
 func (u *UI) InsertToEquip(mousex, mousey int, itemName string) bool {
 	x, y, key := u.JudgeIsEquipArea(mousex, mousey)
 	if x != 0 {
@@ -490,7 +490,7 @@ func (u *UI) InsertToEquip(mousex, mousey int, itemName string) bool {
 	}
 }
 
-//物品事件
+// 物品事件
 func (u *UI) ItemsEvent() func(i interfaces.SpriteInterface, x, y int) {
 	//注册监听
 	item_event := func(i interfaces.SpriteInterface, x, y int) {
@@ -507,7 +507,7 @@ func (u *UI) ItemsEvent() func(i interfaces.SpriteInterface, x, y int) {
 					}()
 					//将拿起的物品放入临时区
 					u.tempBag[0] = s
-					mouseIconCopy = *MouseIcon
+					mouseIconCopy = MouseIcon
 					img, _, _ := u.GetAnimator(tools.PlistR, s.imagesName)
 					MouseIcon = img
 					//拿起物品，从包裹中删除物品
@@ -519,7 +519,7 @@ func (u *UI) ItemsEvent() func(i interfaces.SpriteInterface, x, y int) {
 	return item_event
 }
 
-//判断鼠标是否位于装备区
+// 判断鼠标是否位于装备区
 func (u *UI) JudgeIsEquipArea(mousex, mousey int) (int, int, uint8) {
 	if mousex >= 530 && mousey >= 3 && mousex <= 584 && mousey <= 54 {
 		//判断是否可以放入头盔
@@ -560,11 +560,13 @@ func (u *UI) JudgeIsEquipArea(mousex, mousey int) (int, int, uint8) {
 	}
 }
 
-//清空缓冲区物品信息 实现真正删除物品
+// 清空缓冲区物品信息 实现真正删除物品
 func (u *UI) ClearTempBag() string {
 	name := ""
 	//鼠标还原
-	MouseIcon = &mouseIconCopy
+	if mouseIconCopy != nil {
+		MouseIcon = mouseIconCopy
+	}
 	//清理临时区
 	name = u.tempBag[0].imagesName
 	u.tempBag[0] = nil

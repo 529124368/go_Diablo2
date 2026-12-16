@@ -4,13 +4,12 @@ import (
 	"game/interfaces"
 	"game/status"
 	"game/tools"
-	"runtime"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
-//加载游戏选择角色UI
+// 加载游戏选择角色UI
 func (u *UI) LoadGameCharaSelectImages() {
 	//清空
 	u.ClearSlice(1)
@@ -52,5 +51,4 @@ func (u *UI) LoadGameCharaSelectImages() {
 	pli, pic := tools.GetImageFromPlist(plist, plist_json)
 	plist_R_sheet = pli
 	plist_R_png = ebiten.NewImageFromImage(pic)
-	runtime.GC()
 }

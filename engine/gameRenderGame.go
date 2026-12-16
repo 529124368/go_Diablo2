@@ -9,7 +9,6 @@ import (
 	"log"
 
 	"game/tools"
-	"runtime"
 	"sync"
 
 	"github.com/hajimehoshi/ebiten/v2"
@@ -23,7 +22,6 @@ func (g *Game) ChangeScene(name string) {
 		//选择角色场景
 		status.Config.CurrentGameScence = tools.GAMESCENESELECTROLE
 		g.ui.LoadGameCharaSelectImages()
-		runtime.GC()
 	} else if name == "game" {
 		//进入游戏场景
 		status.Config.CurrentGameScence = tools.GAMESCENESTART
@@ -40,13 +38,11 @@ func (g *Game) ChangeScene(name string) {
 		go func() {
 			g.player = human.NewPlayer(5280, 1880, tools.IDLE, 0, 0, 0, &asset, g.mapManage, ww, g.ui, g.music)
 			g.player.LoadImages("ba", "/man/warrior/", 2)
-			runtime.GC()
 			w.Done()
 		}()
 		//Ui
 		go func() {
 			g.ui.LoadGameImages()
-			runtime.GC()
 			w.Done()
 		}()
 		//Map Init
@@ -54,12 +50,10 @@ func (g *Game) ChangeScene(name string) {
 			g.mapManage.LoadMap()
 			//加载动画
 			g.mapManage.LoadAnm()
-			runtime.GC()
 			w.Done()
 		}()
 		w.Wait()
 		go func() {
-			runtime.GC()
 		}()
 	}
 }
@@ -126,7 +120,8 @@ func (g *Game) changeScenceGameUpdate() {
 func (g *Game) ChangeScenceGameDraw(screen *ebiten.Image) {
 	defer func() {
 		if r := recover(); r != nil {
-			log.Fatal(r)
+			// 渲染期异常不应直接终止游戏，记录后丢弃本帧，下一帧继续。
+			log.Printf("render recovered: %v", r)
 		}
 	}()
 	//获取玩家当前的地图块坐标

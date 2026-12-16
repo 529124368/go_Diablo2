@@ -4,14 +4,13 @@ import (
 	"game/interfaces"
 	"game/status"
 	"game/tools"
-	"runtime"
 	"strings"
 	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
-//加载进入游戏UI
+// 加载进入游戏UI
 func (u *UI) LoadGameImages() {
 	u.ClearSlice(10)
 	//UI
@@ -26,7 +25,6 @@ func (u *UI) LoadGameImages() {
 	pli1, pic1 := tools.GetImageFromPlist(plist, plist_json)
 	plist_R_sheet = pli1
 	plist_R_png = ebiten.NewImageFromImage(pic1)
-	runtime.GC()
 	//
 	var len float64 = 0
 	name := "0000"
@@ -91,7 +89,6 @@ func (u *UI) LoadGameImages() {
 				i.(*Sprite).imagesName = "skill_btn_down"
 				time.Sleep(tools.CLOSEBTNSLEEP)
 				i.(*Sprite).imagesName = on
-				runtime.GC()
 				isClick = false
 			}()
 		}
@@ -106,7 +103,6 @@ func (u *UI) LoadGameImages() {
 				i.(*Sprite).imagesName = "skill_btn_down"
 				time.Sleep(tools.CLOSEBTNSLEEP)
 				i.(*Sprite).imagesName = on
-				runtime.GC()
 				isClick = false
 			}()
 		}
@@ -129,7 +125,6 @@ func (u *UI) LoadGameImages() {
 					i.(*Sprite).imagesName = "walk_button"
 					status.Config.IsWalk = true
 				}
-				runtime.GC()
 				isClick = false
 			}()
 		}
@@ -175,7 +170,6 @@ func (u *UI) LoadGameImages() {
 						}
 					}
 				}()
-				runtime.GC()
 				//恢复因打开包裹导致的人物偏移
 				status.Config.UIOFFSETX = 0
 				//恢复影子偏移
@@ -270,7 +264,6 @@ func (u *UI) LoadGameImages() {
 					time.Sleep(tools.CLOSEBTNSLEEP)
 					i.(*Sprite).imagesName = "open_minipanel_btn"
 				}
-				runtime.GC()
 				isClick = false
 			}()
 		}
@@ -319,7 +312,6 @@ func (u *UI) LoadGameImages() {
 				time.Sleep(tools.CLOSEBTNSLEEP)
 				i.(*Sprite).imagesName = on
 				u.SetDisplay(tools.ISHIDDEN)
-				runtime.GC()
 				isClick = false
 			}()
 		}
