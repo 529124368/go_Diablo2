@@ -1,4 +1,4 @@
 /vendor
 # 编译产物与临时运行日志不入库
 *.exe
-run_*.log
+run_*.logengine/test_render.png
