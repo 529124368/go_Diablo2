@@ -131,10 +131,7 @@ go build -o Diablo2.exe .
 
 ![image](https://user-images.githubusercontent.com/22612129/206830973-0f2e1cbf-cdae-4180-9d77-378a430d5c29.png)
 
-
-
-
-
-    
+<img width="982" height="632" alt="e7626d17bdf701251b6f36b72f5fbefe" src="https://github.com/user-attachments/assets/7792519d-8d74-4f77-86ec-a0c935c31783" />
+<img width="982" height="632" alt="9edaa22a992b9c50f17a5ebc8084a840" src="https://github.com/user-attachments/assets/bb10dc4c-8948-4ab7-b51d-f5737b124d1b" />
 
 
