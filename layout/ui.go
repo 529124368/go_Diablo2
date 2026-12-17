@@ -89,7 +89,16 @@ type UI struct {
 
 	tick       int         // UI 固定帧计数（60TPS）
 	pressAnims []pressAnim // 按钮按下动画队列（在主线程推进，避免协程读写 UI 状态）
+
+	lastHpClickTick int    // 上一次点击血瓶的 tick（用于双击判定）
+	hpHealText      string // 血瓶回血的浮动提示文字
+	hpHealUntil     int    // 浮动提示消失的 tick
 }
+
+const (
+	hpGlobeDoubleClickTicks = 26   // 血瓶双击判定间隔（tick，约 0.43 秒）
+	hpGlobeHealRatio        = 0.08 // 双击血瓶恢复最大生命的比例（小幅回血）
+)
 
 // pressAnim 按钮按下动画：显示按下图 12 帧（约 200ms）后恢复并执行回调。
 type pressAnim struct {
@@ -291,7 +300,96 @@ func (u *UI) ClearSlice(cap int) {
 	u.heldName = ""
 	u.hoverItemID = 0
 	u.pressAnims = u.pressAnims[:0]
+	u.lastHpClickTick = 0
+	u.hpHealText = ""
+	u.hpHealUntil = 0
 	status.Config.IsTakeItem = false
+}
+
+// hpGlobeRect 返回左侧血瓶在屏幕上的点击矩形（复用组件 1 的绘制位置与尺寸）。
+func (u *UI) hpGlobeRect() (x, y, w, h float64) {
+	if len(u.Compents) > 1 && u.Compents[1] != nil {
+		sp := u.Compents[1]
+		return sp.imagex, sp.imagey, float64(sp.size.width), float64(sp.size.height)
+	}
+	return 28, 387, 80, 80
+}
+
+// pointOverHPGlobe 判断屏幕坐标是否落在左侧血瓶上。
+func (u *UI) pointOverHPGlobe(mx, my int) bool {
+	x, y, w, h := u.hpGlobeRect()
+	return float64(mx) >= x && float64(mx) <= x+w && float64(my) >= y && float64(my) <= y+h
+}
+
+// doubleClickHPGlobe 处理左键点击血瓶：短时间内连点两次即回复少量生命。
+// 返回 true 表示本次点击已被血瓶消费（不应再触发走位 / 拾取等操作）。
+func (u *UI) doubleClickHPGlobe() bool {
+	if u.tick-u.lastHpClickTick <= hpGlobeDoubleClickTicks && u.lastHpClickTick > 0 {
+		u.lastHpClickTick = -hpGlobeDoubleClickTicks // 重置，避免连点三次重复触发
+		u.healFromHPGlobe()
+	} else {
+		u.lastHpClickTick = u.tick
+	}
+	return true
+}
+
+// healFromHPGlobe 按最大生命的固定小比例回血，并弹出 "+N" 浮动提示。
+func (u *UI) healFromHPGlobe() {
+	if status.Config.PlayerDead || status.Config.PlayerMaxHP <= 0 {
+		return
+	}
+	if status.Config.PlayerHP >= status.Config.PlayerMaxHP {
+		u.hpHealText = "生命已满"
+		u.hpHealUntil = u.tick + 40
+		return
+	}
+	heal := int(math.Ceil(float64(status.Config.PlayerMaxHP) * hpGlobeHealRatio))
+	if heal < 1 {
+		heal = 1
+	}
+	if status.Config.PlayerHP+heal > status.Config.PlayerMaxHP {
+		heal = status.Config.PlayerMaxHP - status.Config.PlayerHP
+	}
+	status.Config.PlayerHP += heal
+	status.Config.PlayerHurtFlash = 0
+	u.hpHealText = fmt.Sprintf("+%d", heal)
+	u.hpHealUntil = u.tick + 45
+}
+
+// drawHPGlobeHint 在血瓶旁绘制双击回血提示与回血飘字。
+func (u *UI) drawHPGlobeHint(screen *ebiten.Image) {
+	if u.fCont == nil || status.Config.CurrentGameScence != tools.GAMESCENESTART {
+		return
+	}
+	gx, gy, gw, _ := u.hpGlobeRect()
+	if u.tick < u.hpHealUntil && u.hpHealText != "" {
+		// 回血飘字：从血瓶上方缓缓上浮并淡出
+		left := u.hpHealUntil - u.tick
+		rise := float64(45-left) * 0.35
+		alpha := 110.0
+		if left < 12 {
+			alpha = 60 + float64(left)*5
+			if alpha < 30 {
+				alpha = 30
+			}
+		}
+		tw := u.fCont.Measure(1, u.hpHealText)
+		col := color.RGBA{R: 128, G: 255, B: 138, A: 255}
+		if u.hpHealText == "生命已满" {
+			col = color.RGBA{R: 230, G: 226, B: 190, A: 255}
+		}
+		u.fCont.Render(screen, 1, int(gx+gw/2)-tw/2, int(gy-8-rise), u.hpHealText, 8, alpha, col)
+		return
+	}
+	if status.Config.IsTakeItem || status.Config.OpenBag {
+		return
+	}
+	mx, my := ebiten.CursorPosition()
+	if u.pointOverHPGlobe(mx, my) {
+		txt := "双击回血"
+		tw := u.fCont.Measure(1, txt)
+		u.fCont.Render(screen, 1, int(gx+gw/2)-tw/2, int(gy-6), txt, 7, 170, color.RGBA{R: 244, G: 232, B: 200, A: 255})
+	}
 }
 
 // drawHPGlobe 根据玩家当前生命值绘制左侧血瓶：
@@ -407,6 +505,7 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 	// 玩家血条与阵亡提示
 	if status.Config.CurrentGameScence == tools.GAMESCENESTART {
 		u.drawPlayerHUD(screen)
+		u.drawHPGlobeHint(screen)
 	}
 
 	//显示技能Icon
@@ -599,6 +698,12 @@ func (u *UI) EventLoop(mouseX, mouseY int) {
 	u.updateHover(mouseX, mouseY)
 
 	if controller.MouseOnceLeftPress() {
+		// 左键双击左侧血瓶回血（消耗本次点击，不触发走位）
+		if !status.Config.IsTakeItem && u.pointOverHPGlobe(mouseX, mouseY) {
+			status.Config.ClickHandled = true
+			u.doubleClickHPGlobe()
+			return
+		}
 		if status.Config.IsTakeItem && u.heldName != "" {
 			status.Config.ClickHandled = true
 			// 1) 放到背包面板内：按鼠标附近找空位
@@ -896,6 +1001,9 @@ func (u *UI) quickUnequip(it *storage.Item) {
 // IsPointerOverUI 判断鼠标是否位于可交互 UI 控件/背包面板上。
 func (u *UI) IsPointerOverUI(x, y int) bool {
 	if u.pointOverButton(x, y) {
+		return true
+	}
+	if status.Config.CurrentGameScence == tools.GAMESCENESTART && u.pointOverHPGlobe(x, y) {
 		return true
 	}
 	if status.Config.OpenBag && (u.overBagPanel(x, y) || u.overEquipPanel(x, y)) {
