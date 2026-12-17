@@ -8,13 +8,13 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
-//图片大小
+// 图片大小
 type imageSize struct {
 	width  int
 	height int
 }
 
-//精灵类
+// 精灵类
 type Sprite struct {
 	op                                         *ebiten.DrawImageOptions
 	imagesName                                 string
@@ -26,7 +26,7 @@ type Sprite struct {
 	size                                       imageSize
 }
 
-//创建精灵
+// 创建精灵
 func newSprite() *Sprite {
 	s := &Sprite{
 		op:        new(ebiten.DrawImageOptions),
@@ -41,36 +41,36 @@ func newSprite() *Sprite {
 	return s
 }
 
-//获取精灵的图片屏幕坐标
+// 获取精灵的图片屏幕坐标
 func (s *Sprite) GetPosition() (float64, float64) {
 	return s.imagex, s.imagey
 }
 
-//获取精灵长宽
+// 获取精灵长宽
 func (s *Sprite) GetSpriteSize() (int, int) {
 	return s.size.width, s.size.height
 }
 
-//设置精灵屏幕坐标
+// 设置精灵屏幕坐标
 func (s *Sprite) SetPosition(x, y float64) {
 	s.op.GeoM.Translate(x, y)
 	s.imagex += x
 	s.imagey += y
 }
 
-//添加图片
+// 添加图片
 func (s *Sprite) AddImage(m string) {
 	s.imagesName = m
 }
 
-//给UI添加事件
+// 给UI添加事件
 func (s *Sprite) AddEvent(fu func(s interfaces.SpriteInterface)) {
 	s.hasEvent = 1
 	s.f = fu
 
 }
 
-//添加按钮点击范围
+// 添加按钮点击范围
 func (s *Sprite) AddClickRange() {
 	s.clickMinX = int(s.imagex)
 	s.clickMinY = int(s.imagey)
@@ -109,7 +109,7 @@ func QuickCreate(x, y float64, imgName string, sheet *texturepacker.SpriteSheet,
 	return op
 }
 
-//自定义画items的背景
+// 自定义画items的背景
 func (s *Sprite) DrawItemsBgByCustom(positionX, postionY float64, width, height int, screen *ebiten.Image) {
 	emptyImage := ebiten.NewImage(width, height)
 	emptyImage.Fill(color.White)
@@ -120,7 +120,7 @@ func (s *Sprite) DrawItemsBgByCustom(positionX, postionY float64, width, height 
 	screen.DrawImage(emptyImage, op)
 }
 
-//快速画items的背景
+// 快速画items的背景
 func (s *Sprite) QuickDrawItemsBg(screen *ebiten.Image) {
 	emptyImage := ebiten.NewImage(s.size.width, s.size.height)
 	emptyImage.Fill(color.White)
@@ -138,7 +138,7 @@ func (s *Sprite) QuickDrawItemsBg(screen *ebiten.Image) {
 	screen.DrawImage(emptyImage, op)
 }
 
-//调用回调函数
+// 调用回调函数
 func (s *Sprite) CallFunc() func(i interfaces.SpriteInterface) {
 	return s.f
 }

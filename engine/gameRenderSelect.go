@@ -12,7 +12,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 )
 
-//Draw Select Update
+// Draw Select Update
 func (g *Game) ChangeScenceSelectUpdate() {
 	//鼠标点击监听
 	if controller.MouseOnceLeftPress() || controller.IsTouch() {
@@ -33,7 +33,7 @@ func (g *Game) ChangeScenceSelectUpdate() {
 	}
 }
 
-//Draw Select Scence
+// Draw Select Scence
 func (g *Game) ChangeScenceSelectDraw(screen *ebiten.Image) {
 	//背景图
 	opm := ebiten.DrawImageOptions{}

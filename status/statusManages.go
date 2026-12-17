@@ -3,7 +3,6 @@ package status
 var Config *StatusManage
 
 type StatusManage struct {
-	DropItemName                              string //掉落在地面上的物品名字
 	ChangeScenceFlg, DoorCountFlg, LoadingFlg bool
 	MusicIsPlay                               bool
 	OpenBag, OpenMiniPanel                    bool
@@ -13,15 +12,14 @@ type StatusManage struct {
 	ShadowOffsetX, ShadowOffsetY              int
 	PLAYERCENTERX, PLAYERCENTERY              int64
 	IsTakeItem, IsTakeJoyStick                bool //是否拿起物品/是否使用摇杆
-	Mouseoffset                               int
+	ClickHandled                              bool //本帧鼠标点击是否已被 UI 或地面物品拾取消耗
+	PointerOverUI                             bool //鼠标当前是否位于 UI 控件/面板上
 	CamerOffsetX, CamerOffsetY                float64
 	ReadMapSizeWidth, ReadMapSizeHeight       int
 	MapTitleX, MapTitleY                      int
 	MapZoom                                   int
 	CurrentGameScence                         int
 	DisPlayDebugInfo                          bool        //是否显示Debug信息
-	IsPlayDropAnmi                            bool        //是否播放掉落物品动画
-	IsDropDeal                                bool        //是否掉落物品处理中
 	DisplaySort                               bool        //人物和物体渲染顺序
 	Queue                                     chan []byte //消息队列
 	IsNetPlay                                 bool        //是否联网游玩
@@ -36,7 +34,6 @@ func NewStatusManage() *StatusManage {
 		ShadowOffsetY: -10,
 		PLAYERCENTERX: 790 / 2, //LAYOUTX/2
 		PLAYERCENTERY: 480 / 2, //LAYOUTY/2
-		Mouseoffset:   -1800,
 		//玩家初始位置偏移设置
 		CamerOffsetX: -5280 + 790/2,
 		CamerOffsetY: -1880 + 480/2,

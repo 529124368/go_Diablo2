@@ -11,7 +11,7 @@ import (
 	"github.com/hajimehoshi/ebiten/v2/ebitenutil"
 )
 
-//Draw Login Update
+// Draw Login Update
 func (g *Game) ChangeScenceLoginUpdate() {
 	//切换场景判定
 	if controller.MouseOnceLeftPress() || controller.IsTouch() {
@@ -36,7 +36,7 @@ func (g *Game) ChangeScenceLoginUpdate() {
 	}
 }
 
-//Draw Login Scence
+// Draw Login Scence
 func (g *Game) ChangeScenceLoginDraw(screen *ebiten.Image) {
 	//Draw UI
 	g.ui.DrawUI(screen, mouseX, mouseY)

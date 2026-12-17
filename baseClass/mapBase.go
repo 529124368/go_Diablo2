@@ -8,7 +8,6 @@ import (
 	"game/mapCreator/dt1"
 	"game/maps"
 	"game/status"
-	"time"
 
 	"github.com/OpenDiablo2/OpenDiablo2/d2common/d2enum"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -29,30 +28,56 @@ type MapBase struct {
 	Img_Floor    [][]*ebiten.Image
 	Img_Wall     [][]ImgWall
 	Img_Wall_Add [][]ImgWall
+	Blocked      [][]bool // 静态碰撞网格：Blocked[row][col] == true 表示该格不可通行
 	DS1          *ds1.DS1
 	DT1LIST      []dt1.Tile
 	PA           interfaces.Palette
 	Fonts        *fonts.FontBase
 }
 
-//加载地图图片
+// 加载地图图片
 func (m *MapBase) LoadMap() {
-	//定时任务
-	go func() {
-		for {
-			<-time.After(time.Second * 20)
-			m.ClearMap()
-		}
-	}()
+	// 旧实现用后台 goroutine 定时清理渲染缓存，既与渲染存在数据竞争，
+	// 又因为碰撞直接判断缓存图片是否为空，导致墙图被清掉后可以穿墙。
+	// 现在由地图 Update 在固定帧循环中按帧计数调用 ClearMap。
+	m.BuildCollision()
 }
 
-//改变地图坐标
+// BuildCollision 根据 DS1 墙体数据预生成静态可行走网格，与渲染缓存解耦。
+func (m *MapBase) BuildCollision() {
+	w := status.Config.ReadMapSizeWidth
+	h := status.Config.ReadMapSizeHeight
+	if w <= 0 || h <= 0 {
+		return
+	}
+	blocked := make([][]bool, h)
+	for i := 0; i < h; i++ {
+		blocked[i] = make([]bool, w)
+	}
+	if m.DS1 != nil && len(m.DS1.Walls) > 0 && len(m.DT1LIST) > 0 {
+		layer := m.DS1.Walls[0]
+		for y := 0; y < h; y++ {
+			for x := 0; x < w; x++ {
+				tile := layer.Tile(x, y)
+				if tile == nil || tile.Hidden() || tile.Prop1 == 0 {
+					continue
+				}
+				if maps.GetTiles(int(tile.Style), int(tile.Sequence), tile.Type, m.DT1LIST) != nil {
+					blocked[y][x] = true
+				}
+			}
+		}
+	}
+	m.Blocked = blocked
+}
+
+// 改变地图坐标
 func (m *MapBase) ChangeMapTranslate(x, y float64) {
 	status.Config.CamerOffsetX += x
 	status.Config.CamerOffsetY += y
 }
 
-//渲染地图的地砖
+// 渲染地图的地砖
 func (m *MapBase) RenderFloor(screen *ebiten.Image, offsetX, offsetY float64) {
 	//floor
 	op := &ebiten.DrawImageOptions{}
@@ -85,7 +110,7 @@ func (m *MapBase) RenderFloor(screen *ebiten.Image, offsetX, offsetY float64) {
 	}
 }
 
-//渲染地图的建筑
+// 渲染地图的建筑
 func (m *MapBase) RenderWall(screen *ebiten.Image, offsetX, offsetY float64) {
 	//wall
 	op := &ebiten.DrawImageOptions{}
@@ -119,12 +144,15 @@ func (m *MapBase) RenderWall(screen *ebiten.Image, offsetX, offsetY float64) {
 	}
 }
 
-//获取墙体区域
+// 获取墙体区域（true 表示可行走）
 func (m *MapBase) GetBlock1Aera(x, y int) bool {
-	return m.Img_Wall[y][x].Img == nil
+	if x < 0 || y < 0 || y >= len(m.Blocked) || x >= len(m.Blocked[y]) {
+		return false
+	}
+	return !m.Blocked[y][x]
 }
 
-//动态生成墙体素材
+// 动态生成墙体素材
 func (m *MapBase) GetWall(i, j int) (*ebiten.Image, int) {
 	ds1Tile := m.DS1.Walls[0].Tile(j, i)
 	if !ds1Tile.Hidden() && ds1Tile.Prop1 != 0 {
@@ -148,7 +176,7 @@ func (m *MapBase) GetWall(i, j int) (*ebiten.Image, int) {
 	return nil, 0
 }
 
-//动态生成地面素材
+// 动态生成地面素材
 func (m *MapBase) GetFloor(i, j int) *ebiten.Image {
 	ds1Tile := m.DS1.Floors[0].Tile(j, i)
 	if !ds1Tile.Hidden() && ds1Tile.Prop1 != 0 {
@@ -160,7 +188,7 @@ func (m *MapBase) GetFloor(i, j int) *ebiten.Image {
 	return nil
 }
 
-//清理不需要的地图数据
+// 清理不需要的地图数据
 func (m *MapBase) ClearMap() {
 	for i := 0; i < status.Config.ReadMapSizeHeight; i++ {
 		for j := 0; j < status.Config.ReadMapSizeWidth; j++ {

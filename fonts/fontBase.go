@@ -65,3 +65,11 @@ func (f *FontBase) LoadFont(path string) {
 func (f *FontBase) Render(screen *ebiten.Image, i uint8, x, y int, cont string, size, dpi float64, f_color color.Color) {
 	text.Draw(screen, cont, f.f_face[i], x, y, f_color)
 }
+
+// Measure 测量文本宽度（像素），用于绘制自适应大小的提示框。
+func (f *FontBase) Measure(i uint8, cont string) int {
+	if int(i) >= len(f.f_face) || f.f_face[i] == nil {
+		return 0
+	}
+	return font.MeasureString(f.f_face[i], cont).Round()
+}

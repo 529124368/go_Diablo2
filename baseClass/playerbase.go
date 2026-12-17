@@ -80,16 +80,22 @@ func (p *PlayerBase) SetPlayerState(s, d uint8) {
 
 // 获取图片
 func (p *PlayerBase) GetAnimator(flg, name string, block uint8) (*ebiten.Image, int, int) {
-	if flg == "man" {
-		//判断加载素材的第几部分
-		if block == 1 {
-			return p.Plist_png.SubImage(p.Plist_sheet.Sprites[name+".png"].Frame).(*ebiten.Image), p.Plist_sheet.Sprites[name+".png"].SpriteSourceSize.Min.X, p.Plist_sheet.Sprites[name+".png"].SpriteSourceSize.Min.Y
-		} else {
-			return p.Plist_png_2.SubImage(p.Plist_sheet_2.Sprites[name+".png"].Frame).(*ebiten.Image), p.Plist_sheet_2.Sprites[name+".png"].SpriteSourceSize.Min.X, p.Plist_sheet_2.Sprites[name+".png"].SpriteSourceSize.Min.Y
-		}
-	} else {
+	if flg != "man" {
 		return nil, 0, 0
 	}
+	//判断加载素材的第几部分
+	sheet, png := p.Plist_sheet, p.Plist_png
+	if block != 1 {
+		sheet, png = p.Plist_sheet_2, p.Plist_png_2
+	}
+	if sheet == nil || png == nil {
+		return nil, 0, 0
+	}
+	sprite, ok := sheet.Sprites[name+".png"]
+	if !ok || sprite == nil {
+		return nil, 0, 0
+	}
+	return png.SubImage(sprite.Frame).(*ebiten.Image), sprite.SpriteSourceSize.Min.X, sprite.SpriteSourceSize.Min.Y
 }
 
 // 渲染角色

@@ -41,7 +41,6 @@ var (
 	counts      int = 0
 	countsFor20 int = 0
 	countsFor8  int = 0
-	countsFor17 int = 0
 	frameSpeed  int = 5
 	mouseX      int
 	mouseY      int
@@ -55,13 +54,13 @@ func NewGame() *Game {
 	bag := storage.New()
 	//字体
 	font := fonts.NewFont(&asset)
+	//BGM（需要在 UI 之前创建，供丢弃物品等音效使用）
+	bgm := music.NewMusicBGM(&asset)
 	//场景
 	scence := mapManage.NewE1(&asset, bag, font)
 	//UI
-	ui := layout.NewUI(&asset, font, scence, bag)
+	ui := layout.NewUI(&asset, font, scence, bag, bgm)
 	bag.UI = ui
-	//BGM
-	bgm := music.NewMusicBGM(&asset)
 
 	gameEngine := &Game{
 		count:       0,

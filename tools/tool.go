@@ -199,26 +199,113 @@ func CalculateDirPath(oldDir, newDir uint8) []uint8 {
 	}
 }
 
-// 获取物品的尺寸
+// itemCellSizes 物品在背包中占用的格子数（宽 x 高，宽为列数、高为行数）。
+// 直接按 items.json 中的实际像素尺寸 / 28 得到，避免旧版用字符串包含匹配出现误判
+// （例如 body-1 未命中任何分支而错误返回 2x4）。
+var itemCellSizes = map[string][2]int{
+	"HP0": {1, 1}, "MP0": {1, 1}, "neck": {1, 1}, "ring": {1, 1},
+	"book": {1, 2}, "blet": {2, 1},
+	"dun": {2, 2}, "dun-3": {2, 3}, "dun-4": {2, 3}, "dun-5": {2, 3}, "dun-6": {2, 3},
+	"dun-1": {2, 4}, "dun-2": {2, 4},
+	"head": {2, 2}, "head-3": {2, 2}, "head-4": {2, 2}, "head-5": {2, 2},
+	"hand": {2, 2}, "shose": {2, 2}, "box": {2, 2},
+	"body": {2, 3}, "body-1": {2, 3}, "body-2": {2, 3}, "body-3": {2, 3}, "body-4": {2, 3},
+	"sword": {2, 3}, "sword-1": {2, 3}, "futou": {2, 3}, "futou-1": {2, 3}, "futou-3": {2, 3},
+	"chuizi": {2, 4}, "futou-2": {2, 4},
+}
+
+// 获取物品的尺寸（返回 宽w列, 高h行）
 func GetItemsCellSize(name string) (int, int) {
-	type1 := "HP0,MP0,neck,ring"
-	type2 := "book"
-	type3 := "dun,head-4,head-5,hand,shose,head-3,box"
-	type4 := "dun-6,sword,sword-1,body-3,body-2,dun-4,dun-5,futou,futou-1,body-4,dun-3,futou-3"
-	type5 := "blet"
-	if strings.Contains(type1, name) {
+	if s, ok := itemCellSizes[name]; ok {
+		return s[0], s[1]
+	}
+	// 未知名称按家族前缀兜底，保证不会出现 0 尺寸导致格子占位异常
+	base := name
+	if i := strings.IndexByte(base, '-'); i > 0 {
+		base = base[:i]
+	}
+	switch base {
+	case "HP0", "MP0", "neck", "ring":
 		return 1, 1
-	} else if strings.Contains(type2, name) {
+	case "book":
 		return 1, 2
-	} else if strings.Contains(type3, name) {
-		return 2, 2
-	} else if strings.Contains(type4, name) {
-		return 2, 3
-	} else if strings.Contains(type5, name) {
+	case "blet":
 		return 2, 1
-	} else {
+	case "head", "hand", "shose", "box", "dun":
+		return 2, 2
+	case "body", "sword", "futou":
+		return 2, 3
+	default:
 		return 2, 4
 	}
+}
+
+// ItemDisplayName 把物品图集名转换为可读的中文名称（忽略 -1、-2 之类序号）。
+func ItemDisplayName(name string) string {
+	base := name
+	if i := strings.IndexByte(base, '-'); i > 0 {
+		base = base[:i]
+	}
+	switch base {
+	case "HP0":
+		return "回血药水"
+	case "MP0":
+		return "回蓝药水"
+	case "sword":
+		return "剑"
+	case "chuizi":
+		return "锤"
+	case "futou":
+		return "斧"
+	case "dun":
+		return "盾牌"
+	case "body":
+		return "铠甲"
+	case "head":
+		return "头盔"
+	case "hand":
+		return "手套"
+	case "shose":
+		return "靴子"
+	case "blet":
+		return "腰带"
+	case "neck":
+		return "项链"
+	case "ring":
+		return "戒指"
+	case "book":
+		return "技能书"
+	case "box":
+		return "宝箱"
+	default:
+		return name
+	}
+}
+
+// Dir16FromVector 根据世界坐标速度向量计算 16 方向编号（与玩家 16 向素材一致）。
+func Dir16FromVector(dx, dy float64) uint8 {
+	if dx == 0 && dy == 0 {
+		return 0
+	}
+	return CaluteDir(CaluteDirAtan2(0, 0, int64(math.Round(dx*100)), int64(math.Round(dy*100))))
+}
+
+// Dir8FromVector 根据世界坐标速度向量计算 8 方向编号（NPC/怪物素材只有 0..7）。
+// 映射关系：0=左下, 1=左上, 2=右上, 3=右下, 4=下, 5=左, 6=上, 7=右。
+func Dir8FromVector(dx, dy float64) uint8 {
+	if dx == 0 && dy == 0 {
+		return 4
+	}
+	angle := math.Atan2(dy, dx) * 180 / math.Pi
+	if angle < 0 {
+		angle += 360
+	}
+	table := [8]uint8{7, 3, 4, 0, 5, 1, 6, 2}
+	idx := int(math.Floor(angle/45.0+0.5)) % 8
+	if idx < 0 {
+		idx += 8
+	}
+	return table[idx]
 }
 
 // AbsInt32 returns the absolute of the given int32

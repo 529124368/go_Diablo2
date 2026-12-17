@@ -4,8 +4,6 @@ import (
 	"game/interfaces"
 	"game/status"
 	"game/tools"
-	"strings"
-	"time"
 
 	"github.com/hajimehoshi/ebiten/v2"
 )
@@ -81,28 +79,16 @@ func (u *UI) LoadGameImages() {
 	name = "skill_btn"
 	u.AddComponent(QuickCreate(204, 441, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
 		if isClick.CompareAndSwap(false, true) {
-			go func() {
-				//减血
-				u.DeleHP(10)
-				on := i.(*Sprite).imagesName
-				i.(*Sprite).imagesName = "skill_btn_down"
-				time.Sleep(tools.CLOSEBTNSLEEP)
-				i.(*Sprite).imagesName = on
-				isClick.Store(false)
-			}()
+			//减血
+			u.DeleHP(10)
+			u.pressButton(i.(*Sprite), "skill_btn_down", func() { isClick.Store(false) })
 		}
 	}, true), tools.ISNORCOM)
 	u.AddComponent(QuickCreate(562, 441, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
 		if isClick.CompareAndSwap(false, true) {
-			go func() {
-				//减蓝
-				u.DeleMP(10)
-				on := i.(*Sprite).imagesName
-				i.(*Sprite).imagesName = "skill_btn_down"
-				time.Sleep(tools.CLOSEBTNSLEEP)
-				i.(*Sprite).imagesName = on
-				isClick.Store(false)
-			}()
+			//减蓝
+			u.DeleMP(10)
+			u.pressButton(i.(*Sprite), "skill_btn_down", func() { isClick.Store(false) })
 		}
 	}, true), tools.ISNORCOM)
 
@@ -110,20 +96,17 @@ func (u *UI) LoadGameImages() {
 	name = "walk_button"
 	u.AddComponent(QuickCreate(254, 451, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
 		if isClick.CompareAndSwap(false, true) {
-			go func() {
-				if status.Config.IsWalk {
-					i.(*Sprite).imagesName = "walk_button_down"
-					time.Sleep(tools.CLOSEBTNSLEEP)
-					i.(*Sprite).imagesName = "run_button"
-					status.Config.IsWalk = false
-				} else {
-					i.(*Sprite).imagesName = "run_button_down"
-					time.Sleep(tools.CLOSEBTNSLEEP)
-					i.(*Sprite).imagesName = "walk_button"
-					status.Config.IsWalk = true
-				}
+			sp := i.(*Sprite)
+			wasWalk := status.Config.IsWalk
+			downImg, finalImg := "walk_button_down", "run_button"
+			if !wasWalk {
+				downImg, finalImg = "run_button_down", "walk_button"
+			}
+			u.pressButton(sp, downImg, func() {
+				sp.imagesName = finalImg
+				status.Config.IsWalk = !wasWalk
 				isClick.Store(false)
-			}()
+			})
 		}
 	}, true), tools.ISNORCOM)
 
@@ -150,22 +133,15 @@ func (u *UI) LoadGameImages() {
 	name = "close_btn_on"
 	u.AddComponent(QuickCreate(414, 384, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
 		if isClick.CompareAndSwap(false, true) {
-			go func() {
-				on := i.(*Sprite).imagesName
-				i.(*Sprite).imagesName = "close_btn_down"
-				time.Sleep(tools.CLOSEBTNSLEEP)
-				i.(*Sprite).imagesName = on
+			u.pressButton(i.(*Sprite), "close_btn_down", func() {
 				u.setHidden(tools.ISHIDDEN)
-				go func() {
-					for _, v := range u.MiniPanelCompents {
-						v.SetPosition(100, 0)
-
-						if v.clickMaxX != 0 {
-							v.clickMinX += 100
-							v.clickMaxX += 100
-						}
+				for _, v := range u.MiniPanelCompents {
+					v.SetPosition(100, 0)
+					if v.clickMaxX != 0 {
+						v.clickMinX += 100
+						v.clickMaxX += 100
 					}
-				}()
+				}
 				//恢复因打开包裹导致的人物偏移
 				status.Config.UIOFFSETX = 0
 				//恢复影子偏移
@@ -173,94 +149,37 @@ func (u *UI) LoadGameImages() {
 				//恢复玩家中心位置
 				status.Config.PLAYERCENTERX = 395
 				//恢复地图偏移
-				u.mapManage.ChangeMapTranslate(200, 0)
+				if u.mapManage != nil {
+					u.mapManage.ChangeMapTranslate(200, 0)
+				}
 				isClick.Store(false)
-			}()
+			})
 		}
 	}, true), tools.ISHIDDEN)
 
-	//背包物品LOOP Start
-	//临时Map
-	TempArray := make(map[string]int, 10)
-	items := u.bag.BagLayout
-	for i := 0; i < 4; i++ {
-		for j := 0; j < 10; j++ {
-			if strings.Contains(items[i][j], "_") {
-				if _, ok := TempArray[items[i][j]]; !ok {
-					TempArray[items[i][j]] = 0
-					t := strings.Split(items[i][j], "_")
-					x := 413 + j*29
-					y := 254 + i*29
-					u.AddComponent(QuickCreateItems(float64(x), float64(y), t[0], plist_R_sheet, 1, u.ItemsEvent(), 1, true), tools.ISITEMS)
-				}
-			} else if items[i][j] != "" {
-				x := 413 + j*29
-				y := 254 + i*29
-				u.AddComponent(QuickCreateItems(float64(x), float64(y), items[i][j], plist_R_sheet, 1, u.ItemsEvent(), 1, true), tools.ISITEMS)
-			}
-		}
-	}
-	//手动销毁临时Map
-	TempArray = nil
-	//背包物品LOOP END
-	xx, yy := 0, 0
-	for i := 0; i < 10; i++ {
-		//装备栏初始化
-		if u.bag.BagLayout[4][i] != "" {
-			if i == 0 {
-				xx, yy = 530, 3
-			}
-			if i == 1 {
-				xx, yy = 416, 60
-			}
-			if i == 2 {
-				xx, yy = 647, 60
-			}
-			if i == 3 {
-				xx, yy = 600, 32
-			}
-			if i == 4 {
-				xx, yy = 530, 74
-			}
-			if i == 5 {
-				xx, yy = 414, 177
-			}
-			if i == 6 {
-				xx, yy = 487, 177
-			}
-			if i == 7 {
-				xx, yy = 529, 178
-			}
-			if i == 8 {
-				xx, yy = 600, 177
-			}
-			if i == 9 {
-				xx, yy = 646, 177
-			}
-
-			//插入装备
-			u.InsertToEquip(xx, yy, u.bag.BagLayout[4][i])
-		}
+	// 按结构化背包数据统一生成背包与装备栏物品精灵
+	for _, it := range u.bag.Items() {
+		u.addItemSprite(it)
 	}
 
 	//注册mini板打开按钮
 	name = "open_minipanel_btn"
 	u.AddComponent(QuickCreate(390, 443, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
 		if isClick.CompareAndSwap(false, true) {
-			go func() {
-				if status.Config.OpenMiniPanel {
-					u.setHidden(tools.ISMINICOM)
-					i.(*Sprite).imagesName = "open_minipanel_down"
-					time.Sleep(tools.CLOSEBTNSLEEP)
-					i.(*Sprite).imagesName = "close_minipanel_btn"
-				} else {
-					u.SetDisplay(tools.ISMINICOM)
-					i.(*Sprite).imagesName = "close_minipanel_down"
-					time.Sleep(tools.CLOSEBTNSLEEP)
-					i.(*Sprite).imagesName = "open_minipanel_btn"
-				}
-				isClick.Store(false)
-			}()
+			sp := i.(*Sprite)
+			if status.Config.OpenMiniPanel {
+				u.setHidden(tools.ISMINICOM)
+				u.pressButton(sp, "open_minipanel_down", func() {
+					sp.imagesName = "close_minipanel_btn"
+					isClick.Store(false)
+				})
+			} else {
+				u.SetDisplay(tools.ISMINICOM)
+				u.pressButton(sp, "close_minipanel_down", func() {
+					sp.imagesName = "open_minipanel_btn"
+					isClick.Store(false)
+				})
+			}
 		}
 	}, true), tools.ISNORCOM)
 	//注册mini板
@@ -278,36 +197,33 @@ func (u *UI) LoadGameImages() {
 	name = "mini_menu_eq"
 	u.AddComponent(QuickCreate(baseX, 410, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
 		if isClick.CompareAndSwap(false, true) {
-			go func() {
-				on := i.(*Sprite).imagesName
+			sp := i.(*Sprite)
+			u.pressButton(sp, "mini_menu_eq_down", func() {
 				if !status.Config.OpenBag {
 					//判断MINI板子的最左端坐标是否超过最大极限
 					if x, _ := u.MiniPanelCompents[0].GetPosition(); x > 209 {
-						go func() {
-							//设置因打开包裹导致的人物偏移
-							status.Config.UIOFFSETX = -200
-							//修改地图偏移
+						//设置因打开包裹导致的人物偏移
+						status.Config.UIOFFSETX = -200
+						//修改地图偏移
+						if u.mapManage != nil {
 							u.mapManage.ChangeMapTranslate(-200, 0)
-							//修改玩家中心位置
-							status.Config.PLAYERCENTERX -= 200
-							//修改人物影子偏移
-							status.Config.ShadowOffsetX = status.Config.ShadowOffsetX - 5
-							for _, v := range u.MiniPanelCompents {
-								v.SetPosition(-100, 0)
-								if v.clickMaxX != 0 {
-									v.clickMinX -= 100
-									v.clickMaxX -= 100
-								}
+						}
+						//修改玩家中心位置
+						status.Config.PLAYERCENTERX -= 200
+						//修改人物影子偏移
+						status.Config.ShadowOffsetX = status.Config.ShadowOffsetX - 5
+						for _, v := range u.MiniPanelCompents {
+							v.SetPosition(-100, 0)
+							if v.clickMinX != 0 || v.clickMaxX != 0 {
+								v.clickMinX -= 100
+								v.clickMaxX -= 100
 							}
-						}()
+						}
 					}
 				}
-				i.(*Sprite).imagesName = "mini_menu_eq_down"
-				time.Sleep(tools.CLOSEBTNSLEEP)
-				i.(*Sprite).imagesName = on
 				u.SetDisplay(tools.ISHIDDEN)
 				isClick.Store(false)
-			}()
+			})
 		}
 	}, true), tools.ISMINICOM)
 	X, _, _ = u.GetImagesSize(tools.PlistN, name)

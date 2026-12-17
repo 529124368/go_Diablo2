@@ -1,9 +1,6 @@
 package interfaces
 
 type UIInterface interface {
-	AddItemToBag(mousex, mousey int, itemName string) bool
-	DelItemFromBag(imageX, imageY int)
-	JudgeCanToEquip(mousex, mousey int, itemName string) bool
-	ClearTempBag() string
-	AddItemToBagByHand(x, y int, itemName string)
+	// AddItemToBagByHand 在背包格 (row,col) 创建对应物品的 UI 精灵
+	AddItemToBagByHand(row, col int, itemName string, id int)
 }

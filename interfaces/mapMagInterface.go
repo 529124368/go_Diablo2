@@ -10,10 +10,13 @@ type MapInterface interface {
 	RenderFloor(screen *ebiten.Image, offsetX, offsetY float64)
 	RenderWall(screen *ebiten.Image, offsetX, offsetY float64)
 	GetBlock1Aera(x, y int) bool
+	GetBlock1AeraUpdate(x, y int) bool
 	SortLayer(mapX, mapY int)
 	RenderDropItems(screen *ebiten.Image, offsetX, offsetY float64, playX, playY float64, mx, my int)
 	Render(screen *ebiten.Image, frameIndexFor20, frameIndexFor12 int, offsetX, offsetY float64)
 	LoadAnm()
-	PlayDropItemAnm(screen *ebiten.Image, x, y float64, name string, countsFor17 int) bool
-	GetBlock1AeraUpdate(x, y int) bool
+	// Update 固定 60TPS 更新地图上的 NPC/怪物动画、地面物品与掉落逻辑
+	Update(mx, my int, playerX, playerY float64)
+	// StartDropItem 在玩家脚边开始一次物品掉落（带动画与落点避障）
+	StartDropItem(name string)
 }

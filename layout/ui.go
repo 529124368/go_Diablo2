@@ -14,10 +14,7 @@ import (
 	"image"
 	"image/color"
 	"math"
-	"strconv"
-	"strings"
 	"sync/atomic"
-	"time"
 
 	"github.com/fzipp/texturepacker"
 	"github.com/hajimehoshi/ebiten/v2"
@@ -31,10 +28,11 @@ var (
 	plist_sheet, plist_R_sheet *texturepacker.SpriteSheet
 	isClick                    atomic.Bool
 	MouseIcon, MouseIconTake   *ebiten.Image
-	mouseIconCopy              *ebiten.Image // 保存拿起物品前的鼠标图标（指针，避免复制含锁的 Image 值）
 	PHp                        *ebiten.Image //玩家HP
 	SkillIcon                  *ebiten.Image //技能显示
 	opMouse                    *ebiten.DrawImageOptions
+	whitePixel                 *ebiten.Image //1x1 白色像素，用于复用绘制半透明矩形（高亮/提示框背景）
+	rectOp                     ebiten.DrawImageOptions
 	HPImage                    *ebiten.Image            = nil //血条备份
 	HPop                       *ebiten.DrawImageOptions       //血条备份
 	DeletedHPSum, DeletedMPSum int                      = 0, 0
@@ -42,31 +40,97 @@ var (
 	MPop                       *ebiten.DrawImageOptions       //蓝条备份
 )
 
+const (
+	bagOriginX     = 413 // 背包第一格左上角屏幕坐标
+	bagOriginY     = 254
+	cellPix        = 29 // 单格像素
+	bagPanelMinX   = 408
+	bagPanelMaxX   = 703
+	bagPanelMinY   = 248
+	bagPanelMaxY   = 375
+	equipPanelMinX = 395
+	equipPanelMaxX = 708
+	equipPanelMinY = 0
+	equipPanelMaxY = 240
+)
+
+type equipSlotRect struct {
+	x, y, w, h int
+}
+
+// 装备槽位可点击/高亮区域（与 UI 装备面板美术对齐）。
+// 槽位：0 头盔 1 左手 2 右手 3 项链 4 铠甲 5 手套 6 左戒指 7 腰带 8 右戒指 9 靴子
+var equipSlotRects = [storage.EquipSlots]equipSlotRect{
+	{522, 2, 60, 58},
+	{410, 42, 66, 120},
+	{642, 42, 66, 120},
+	{596, 28, 34, 34},
+	{526, 70, 64, 88},
+	{410, 172, 62, 62},
+	{484, 172, 30, 30},
+	{524, 174, 60, 32},
+	{596, 172, 30, 30},
+	{642, 172, 62, 62},
+}
+
 // UI类
 type UI struct {
 	image                       *embed.FS
-	Compents                    []*Sprite       //普通UI存放集合
-	HiddenCompents              []*Sprite       //可以被隐藏的UI组件集合
-	MiniPanelCompents           []*Sprite       //MINI板的UI集合
-	ItemsCompents               []*SpriteItems  //Items的UI集合
-	tempBag                     [1]*SpriteItems //临时Items存放
+	Compents                    []*Sprite      //普通UI存放集合
+	HiddenCompents              []*Sprite      //可以被隐藏的UI组件集合
+	MiniPanelCompents           []*Sprite      //MINI板的UI集合
+	ItemsCompents               []*SpriteItems //Items的UI集合
 	fCont                       *fonts.FontBase
 	mapManage                   interfaces.MapInterface
 	bag                         *storage.Bag
+	music                       interfaces.MusicInterface
 	JoyStickleft, JoyStickright *joystick.JoyStickBase //摇杆
+
+	heldName    string // 当前鼠标拿起的物品名
+	hoverItemID int    // 当前鼠标悬停的物品 ID（0 表示无）
+
+	tick       int         // UI 固定帧计数（60TPS）
+	pressAnims []pressAnim // 按钮按下动画队列（在主线程推进，避免协程读写 UI 状态）
 }
 
-func NewUI(images *embed.FS, f *fonts.FontBase, m interfaces.MapInterface, b *storage.Bag) *UI {
+// pressAnim 按钮按下动画：显示按下图 12 帧（约 200ms）后恢复并执行回调。
+type pressAnim struct {
+	sp      *Sprite
+	upImg   string
+	endTick int
+	after   func()
+}
+
+// pressButton 在当前帧按下按钮：设置按下图片，并在之后的主线程帧中恢复与执行后续逻辑。
+func (u *UI) pressButton(sp *Sprite, downImg string, after func()) {
+	if sp == nil {
+		if after != nil {
+			after()
+		}
+		return
+	}
+	up := sp.imagesName
+	sp.imagesName = downImg
+	u.pressAnims = append(u.pressAnims, pressAnim{
+		sp:      sp,
+		upImg:   up,
+		endTick: u.tick + 12,
+		after:   after,
+	})
+}
+
+func NewUI(images *embed.FS, f *fonts.FontBase, m interfaces.MapInterface, b *storage.Bag, ms interfaces.MusicInterface) *UI {
 	//初始化摇杆坐标和移动半径
 	ui := &UI{
 		image:             images,
 		Compents:          make([]*Sprite, 0, 12),
 		HiddenCompents:    make([]*Sprite, 0, 6),
 		MiniPanelCompents: make([]*Sprite, 0, 6),
-		ItemsCompents:     make([]*SpriteItems, 0, 10),
+		ItemsCompents:     make([]*SpriteItems, 0, 32),
 		fCont:             f,
 		mapManage:         m,
 		bag:               b,
+		music:             ms,
 		JoyStickleft:      joystick.NewJoyStick(images, 58, 270, 76, 288, 50),
 		JoyStickright:     joystick.NewJoyStick(images, 658, 270, 676, 288, 50),
 	}
@@ -82,6 +146,9 @@ func NewUI(images *embed.FS, f *fonts.FontBase, m interfaces.MapInterface, b *st
 	//
 	ss, _ = ui.image.ReadFile("resource/UI/skillIcon.png")
 	SkillIcon = tools.GetEbitenImage(ss)
+	// 复用白色像素
+	whitePixel = ebiten.NewImage(1, 1)
+	whitePixel.Fill(color.White)
 	return ui
 }
 
@@ -98,9 +165,13 @@ func (u *UI) GCSelectBGImage() {
 // 获取plist的图片大小信息
 func (u *UI) GetImagesSize(types uint8, name string) (int, int, error) {
 	if types == tools.PlistR {
-		return plist_R_sheet.Sprites[name+".png"].SourceSize.X, plist_R_sheet.Sprites[name+".png"].SourceSize.Y, nil
+		if sp, ok := plist_R_sheet.Sprites[name+".png"]; ok && sp != nil {
+			return sp.SourceSize.X, sp.SourceSize.Y, nil
+		}
 	} else if types == tools.PlistN {
-		return plist_sheet.Sprites[name+".png"].SourceSize.X, plist_sheet.Sprites[name+".png"].SourceSize.Y, nil
+		if sp, ok := plist_sheet.Sprites[name+".png"]; ok && sp != nil {
+			return sp.SourceSize.X, sp.SourceSize.Y, nil
+		}
 	}
 	return 0, 0, errors.New("has error")
 }
@@ -131,17 +202,21 @@ func (u *UI) DeleMP(num int) {
 
 // 图集获取图片
 func (u *UI) GetAnimator(flg uint8, name string) (*ebiten.Image, int, int) {
-	defer func() {
-		if r := recover(); r != nil {
-			fmt.Println(r)
-		}
-	}()
+	var sheet *texturepacker.SpriteSheet
+	var png *ebiten.Image
 	if flg == tools.PlistR {
-		return plist_R_png.SubImage(plist_R_sheet.Sprites[name+".png"].Frame).(*ebiten.Image), plist_R_sheet.Sprites[name+".png"].SpriteSourceSize.Min.X, plist_R_sheet.Sprites[name+".png"].SpriteSourceSize.Min.Y
+		sheet, png = plist_R_sheet, plist_R_png
 	} else if flg == tools.PlistN {
-		return plist_png.SubImage(plist_sheet.Sprites[name+".png"].Frame).(*ebiten.Image), plist_sheet.Sprites[name+".png"].SpriteSourceSize.Min.X, plist_sheet.Sprites[name+".png"].SpriteSourceSize.Min.Y
+		sheet, png = plist_sheet, plist_png
 	}
-	return nil, 0, 0
+	if sheet == nil || png == nil {
+		return nil, 0, 0
+	}
+	sp, ok := sheet.Sprites[name+".png"]
+	if !ok || sp == nil {
+		return nil, 0, 0
+	}
+	return png.SubImage(sp.Frame).(*ebiten.Image), sp.SpriteSourceSize.Min.X, sp.SpriteSourceSize.Min.Y
 }
 
 // 组件注册
@@ -178,13 +253,22 @@ func (u *UI) SetDisplay(ImageType uint8) {
 			v.isDisplay = true
 		}
 	}
-
 }
 
 // 隐藏UI
 func (u *UI) setHidden(ImageType uint8) {
 	if ImageType == tools.ISHIDDEN {
+		// 关闭包裹时如果还拿着物品，自动放回背包，避免物品卡在鼠标上
+		if u.heldName != "" {
+			if it, ok := u.bag.PlaceAuto(u.heldName); ok {
+				u.addItemSprite(it)
+			} else if u.mapManage != nil {
+				u.mapManage.StartDropItem(u.heldName)
+			}
+			u.clearHeld()
+		}
 		status.Config.OpenBag = false
+		u.hoverItemID = 0
 		for _, v := range u.HiddenCompents {
 			v.isDisplay = false
 		}
@@ -194,7 +278,6 @@ func (u *UI) setHidden(ImageType uint8) {
 			v.isDisplay = false
 		}
 	}
-
 }
 
 // 清除切片
@@ -202,7 +285,11 @@ func (u *UI) ClearSlice(cap int) {
 	u.Compents = make([]*Sprite, 0, cap)
 	u.HiddenCompents = make([]*Sprite, 0, cap/2)
 	u.MiniPanelCompents = make([]*Sprite, 0, cap/2)
-	u.ItemsCompents = make([]*SpriteItems, 0, 10)
+	u.ItemsCompents = make([]*SpriteItems, 0, 32)
+	u.heldName = ""
+	u.hoverItemID = 0
+	u.pressAnims = u.pressAnims[:0]
+	status.Config.IsTakeItem = false
 }
 
 // 渲染UI
@@ -214,7 +301,9 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 				screen.DrawImage(HPImage, HPop)
 			} else {
 				img, _, _ := u.GetAnimator(tools.PlistN, v.imagesName)
-				screen.DrawImage(img, v.op)
+				if img != nil {
+					screen.DrawImage(img, v.op)
+				}
 			}
 		}
 	}
@@ -226,31 +315,37 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 				screen.DrawImage(MPImage, MPop)
 			} else {
 				img, _, _ := u.GetAnimator(tools.PlistN, v.imagesName)
-				screen.DrawImage(img, v.op)
+				if img != nil {
+					screen.DrawImage(img, v.op)
+				}
 			}
-
 		}
 	}
-	//当包裹打开的时候，渲染包裹内物品和装备 TODO
+	//当包裹打开的时候，渲染包裹内物品和装备
 	if status.Config.OpenBag {
-		for _, v := range u.ItemsCompents {
-			//先渲染背景色
-			if v.bgIsDisplay {
-				screen.DrawImage(v.imageBg, v.opBg)
+		// 鼠标悬停高亮 / 拖拽时的目标格提示
+		if !status.Config.IsTakeItem && u.hoverItemID != 0 {
+			if it := u.bag.ItemByID(u.hoverItemID); it != nil {
+				u.drawItemHighlight(screen, it, 1, 1, 1, 0.12)
 			}
-			//再渲染物品
-			img, _, _ := u.GetAnimator(tools.PlistR, v.imagesName)
-			screen.DrawImage(img, v.op)
 		}
-		if !status.Config.IsTakeItem {
-			//渲染物品信息
-			for _, v := range u.ItemsCompents {
-				//是否显示物品详细
-				if v.contentIsDisplay {
-					screen.DrawImage(v.imageContent, v.opContent)
-					//Draw Text
-					u.fCont.Render(screen, 1, int(v.imagex)-20, int(v.imagey)+50, v.desc, 7.2, 150, color.RGBA{R: 255, G: 255, B: 255, A: 255})
-				}
+		if status.Config.IsTakeItem && u.heldName != "" {
+			u.drawHoldTargetHint(screen, mouseX, mouseY)
+		}
+		// 先渲染物品
+		for _, v := range u.ItemsCompents {
+			if !v.isDisplay {
+				continue
+			}
+			img, _, _ := u.GetAnimator(tools.PlistR, v.imagesName)
+			if img != nil {
+				screen.DrawImage(img, v.op)
+			}
+		}
+		// 悬停提示框最后渲染，保证在最上层
+		if !status.Config.IsTakeItem && u.hoverItemID != 0 {
+			if it := u.bag.ItemByID(u.hoverItemID); it != nil {
+				u.drawTooltip(screen, it, mouseX, mouseY)
 			}
 		}
 	}
@@ -263,17 +358,6 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 
 	//显示技能Icon
 	if status.Config.IsMobile && (status.Config.CurrentGameScence == tools.GAMESCENESTART) {
-		// if status.Config.IsAttack {
-		// 	d := math.Atan2(float64(mouseY)-float64(status.Config.PLAYERCENTERY), float64(mouseX)-float64(status.Config.PLAYERCENTERX))
-		// 	hop := new(ebiten.DrawImageOptions)
-		// 	hop.GeoM.Scale(0.15, 0.15)
-		// 	w, h := SkillIcon.Size()
-		// 	hop.GeoM.Translate(-float64(w)*0.15/2, -float64(h)*0.15)
-		// 	hop.GeoM.Rotate(d + 90*math.Pi/180)
-		// 	hop.GeoM.Translate(float64(tools.LAYOUTX/2), float64(tools.LAYOUTY/2))
-		// 	screen.DrawImage(SkillIcon, hop)
-
-		// }
 		if u.JoyStickright.Dir != -1 {
 			hop := ebiten.DrawImageOptions{}
 			hop.GeoM.Scale(0.15, 0.15)
@@ -283,182 +367,449 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 			hop.GeoM.Translate(float64(tools.LAYOUTX/2), float64(tools.LAYOUTY/2))
 			screen.DrawImage(SkillIcon, &hop)
 		}
-
 		//摇杆
 		u.JoyStickleft.Draw(screen)
 		u.JoyStickright.Draw(screen)
 	}
-
 }
 
-// 事件轮询
+// drawRect 复用 1x1 白色像素绘制半透明矩形，不产生每帧纹理分配。
+func (u *UI) drawRect(screen *ebiten.Image, x, y, w, h float64, r, g, b, a float64) {
+	if whitePixel == nil || w <= 0 || h <= 0 {
+		return
+	}
+	rectOp = ebiten.DrawImageOptions{}
+	rectOp.ColorM.Scale(r, g, b, a)
+	rectOp.GeoM.Scale(w, h)
+	rectOp.GeoM.Translate(x, y)
+	screen.DrawImage(whitePixel, &rectOp)
+}
+
+// drawItemHighlight 绘制物品占用的全部格子/装备槽高亮（支持多格物品）。
+func (u *UI) drawItemHighlight(screen *ebiten.Image, it *storage.Item, r, g, b, a float64) {
+	if it.Equipped {
+		if it.Slot < 0 || it.Slot >= storage.EquipSlots {
+			return
+		}
+		rect := equipSlotRects[it.Slot]
+		u.drawRect(screen, float64(rect.x), float64(rect.y), float64(rect.w), float64(rect.h), r, g, b, a)
+		return
+	}
+	u.drawRect(screen,
+		float64(bagOriginX+it.Col*cellPix),
+		float64(bagOriginY+it.Row*cellPix),
+		float64(it.W*cellPix),
+		float64(it.H*cellPix), r, g, b, a)
+}
+
+// drawHoldTargetHint 拿着物品时提示当前鼠标位置能否放下。
+func (u *UI) drawHoldTargetHint(screen *ebiten.Image, mx, my int) {
+	if row, col, ok := u.mouseBagCell(mx, my); ok {
+		if r, c, found := u.bag.FindPlacement(u.heldName, row, col); found {
+			w, h := tools.GetItemsCellSize(u.heldName)
+			u.drawRect(screen,
+				float64(bagOriginX+c*cellPix),
+				float64(bagOriginY+r*cellPix),
+				float64(w*cellPix), float64(h*cellPix), 0.2, 0.9, 0.3, 0.22)
+		}
+		return
+	}
+	if slot, ok := u.equipSlotAt(mx, my); ok && storage.CanEquipInSlot(u.heldName, slot) {
+		rect := equipSlotRects[slot]
+		u.drawRect(screen, float64(rect.x), float64(rect.y), float64(rect.w), float64(rect.h), 0.2, 0.9, 0.3, 0.22)
+	}
+}
+
+// drawTooltip 在鼠标附近绘制紧凑的物品提示框（名称/占格/操作提示）。
+func (u *UI) drawTooltip(screen *ebiten.Image, it *storage.Item, mx, my int) {
+	title := tools.ItemDisplayName(it.Name)
+	info := fmt.Sprintf("占用 %d x %d 格", it.W, it.H)
+	hint := "左键：拿起"
+	if it.Equipped {
+		hint = "左键：拿起  右键：脱下"
+	} else if len(storage.PreferredEquipSlots(it.Name)) > 0 {
+		hint = "左键：拿起  右键：装备"
+	}
+	lines := []string{title, info, hint}
+	lineH := 14
+	padX, padY := 7, 5
+	maxW := 0
+	for _, s := range lines {
+		if w := u.fCont.Measure(1, s); w > maxW {
+			maxW = w
+		}
+	}
+	w := float64(maxW + padX*2)
+	h := float64(len(lines)*lineH + padY*2)
+	x := float64(mx + 18)
+	y := float64(my + 14)
+	if x+w > float64(tools.LAYOUTX)-2 {
+		x = float64(tools.LAYOUTX) - w - 2
+	}
+	if y+h > float64(tools.LAYOUTY)-2 {
+		y = float64(tools.LAYOUTY) - h - 2
+	}
+	if x < 2 {
+		x = 2
+	}
+	if y < 2 {
+		y = 2
+	}
+	// 边框 + 深色底
+	u.drawRect(screen, x-1, y-1, w+2, h+2, 0.42, 0.35, 0.22, 0.95)
+	u.drawRect(screen, x, y, w, h, 0.04, 0.04, 0.05, 0.88)
+	titleColor := color.RGBA{R: 255, G: 232, B: 168, A: 255}
+	infoColor := color.RGBA{R: 232, G: 232, B: 232, A: 255}
+	hintColor := color.RGBA{R: 168, G: 168, B: 168, A: 255}
+	colors := []color.RGBA{titleColor, infoColor, hintColor}
+	for i, s := range lines {
+		u.fCont.Render(screen, 1, int(x)+padX, int(y)+padY+12+i*lineH, s, 7.2, 150, colors[i])
+	}
+}
+
+// 事件轮询（每固定帧由引擎 Update 调用）
 func (u *UI) EventLoop(mouseX, mouseY int) {
+	u.tick++
+	// 推进按钮按下动画（主线程，避免协程并发修改 UI）
+	if len(u.pressAnims) > 0 {
+		dst := u.pressAnims[:0]
+		for _, a := range u.pressAnims {
+			if u.tick >= a.endTick {
+				if a.sp != nil {
+					a.sp.imagesName = a.upImg
+				}
+				if a.after != nil {
+					a.after()
+				}
+			} else {
+				dst = append(dst, a)
+			}
+		}
+		for i := len(dst); i < len(u.pressAnims); i++ {
+			u.pressAnims[i] = pressAnim{}
+		}
+		u.pressAnims = dst
+	}
+	u.updateHover(mouseX, mouseY)
 
 	if controller.MouseOnceLeftPress() {
-		//普通UI事件轮询
-		for _, v := range u.Compents {
-			if v.hasEvent == 1 && v.isDisplay {
-				if mouseX >= v.clickMinX && mouseX <= v.clickMaxX && mouseY >= v.clickMinY && mouseY <= v.clickMaxY {
-					//实行回调函数
-					v.f(v)
+		if status.Config.IsTakeItem && u.heldName != "" {
+			status.Config.ClickHandled = true
+			// 1) 放到背包面板内：按鼠标附近找空位
+			if u.overBagPanel(mouseX, mouseY) {
+				var (
+					it *storage.Item
+					ok bool
+				)
+				if row, col, inside := u.mouseBagCell(mouseX, mouseY); inside {
+					it, ok = u.bag.PlaceNear(u.heldName, row, col)
+				} else {
+					it, ok = u.bag.PlaceAuto(u.heldName)
 				}
+				if ok {
+					u.addItemSprite(it)
+					u.clearHeld()
+					u.updateHover(mouseX, mouseY)
+				}
+				return
 			}
+			// 2) 放到装备槽
+			if slot, ok := u.equipSlotAt(mouseX, mouseY); ok {
+				u.equipHeldToSlot(u.heldName, slot)
+				u.updateHover(mouseX, mouseY)
+				return
+			}
+			if u.overEquipPanel(mouseX, mouseY) {
+				return
+			}
+			// 3) 点在其它按钮上不误丢弃
+			if u.pointOverButton(mouseX, mouseY) {
+				return
+			}
+			// 4) 丢到世界地面
+			if u.mapManage != nil {
+				u.mapManage.StartDropItem(u.heldName)
+			}
+			if u.music != nil {
+				u.music.PlayMusic("diaoluo.mp3", tools.MUSICMP3)
+			}
+			u.clearHeld()
+			return
 		}
-		//包裹打开的情况下监听
+
+		// 未拿物品：先响应 UI 按钮
+		if u.clickButtons(mouseX, mouseY) {
+			status.Config.ClickHandled = true
+			return
+		}
+		// 拿起背包/装备栏物品
 		if status.Config.OpenBag {
-			//items UI事件轮询
-			for _, v := range u.ItemsCompents {
-				if v.hasEvent == 1 {
-					if mouseX > v.clickMinX && mouseX < v.clickMaxX && mouseY > v.clickMinY && mouseY < v.clickMaxY {
-						v.clickEvent(v, mouseX, mouseY)
-					}
-				}
-			}
-		}
-
-		//点击包裹区域并且在包裹坐标范围内
-		if status.Config.OpenBag && mouseX >= 408 && mouseY >= 6 && mouseX <= 698 && mouseY <= 372 && u.tempBag[0] != nil && status.Config.IsTakeItem {
-			s := u.tempBag[0]
-			//给鼠标加一个假偏移，防止双击
-			if u.AddItemToBag(mouseX+status.Config.Mouseoffset, mouseY+status.Config.Mouseoffset, s.imagesName) {
-				//清空缓冲区
-				u.ClearTempBag()
-			}
-		}
-
-	}
-	//包裹打开的情况下监听
-	if status.Config.OpenBag {
-		//items UI事件轮询
-		for _, v := range u.ItemsCompents {
-			if v.hasEvent == 1 {
-				v.touchEvent(v, mouseX, mouseY)
+			if it := u.itemAtPoint(mouseX, mouseY); it != nil {
+				u.pickupItem(it)
+				status.Config.ClickHandled = true
+				u.updateHover(mouseX, mouseY)
+				return
 			}
 		}
 	}
 
+	// 右键快捷装备/脱下
+	if controller.MouseOnceRightPress() && status.Config.OpenBag && !status.Config.IsTakeItem {
+		if it := u.itemAtPoint(mouseX, mouseY); it != nil {
+			if it.Equipped {
+				u.quickUnequip(it)
+			} else {
+				u.quickEquip(it)
+			}
+			status.Config.ClickHandled = true
+			u.updateHover(mouseX, mouseY)
+		}
+	}
 }
 
-// IsPointerOverUI 判断鼠标是否位于可交互的 UI 控件上（按钮或背包物品）。
-func (u *UI) IsPointerOverUI(x, y int) bool {
-	for _, v := range u.Compents {
-		if v.hasEvent == 1 && v.isDisplay &&
-			x >= v.clickMinX && x <= v.clickMaxX && y >= v.clickMinY && y <= v.clickMaxY {
-			return true
+// ---------- 物品与 UI 辅助方法 ----------
+
+func (u *UI) clearHeld() {
+	u.heldName = ""
+	status.Config.IsTakeItem = false
+}
+
+// ClearTempBag 兼容旧接口：清空鼠标上拿着的物品并返回物品名。
+func (u *UI) ClearTempBag() string {
+	name := u.heldName
+	u.clearHeld()
+	return name
+}
+
+// AddItemToBagByHand 在背包格创建物品 UI（storage.Bag.InsertBag 回调）。
+func (u *UI) AddItemToBagByHand(row, col int, itemName string, id int) {
+	if it := u.bag.ItemByID(id); it != nil {
+		u.addItemSprite(it)
+	}
+}
+
+func (u *UI) itemSourceSize(name string) (int, int) {
+	if plist_R_sheet != nil {
+		if sp, ok := plist_R_sheet.Sprites[name+".png"]; ok && sp != nil {
+			return sp.SourceSize.X, sp.SourceSize.Y
 		}
 	}
-	if status.Config.OpenBag {
-		for _, v := range u.ItemsCompents {
-			if v.hasEvent == 1 && v.clickMaxX > v.clickMinX && v.clickMaxY > v.clickMinY &&
-				x > v.clickMinX && x < v.clickMaxX && y > v.clickMinY && y < v.clickMaxY {
-				return true
-			}
+	w, h := tools.GetItemsCellSize(name)
+	return w * 28, h * 28
+}
+
+func (u *UI) bagItemPos(it *storage.Item) (float64, float64) {
+	w, h := u.itemSourceSize(it.Name)
+	x := float64(bagOriginX+it.Col*cellPix) + float64(it.W*cellPix-w)/2
+	y := float64(bagOriginY+it.Row*cellPix) + float64(it.H*cellPix-h)/2
+	return x, y
+}
+
+func (u *UI) equipItemPos(it *storage.Item) (float64, float64) {
+	if it.Slot < 0 || it.Slot >= storage.EquipSlots {
+		return 0, 0
+	}
+	rect := equipSlotRects[it.Slot]
+	w, h := u.itemSourceSize(it.Name)
+	x := float64(rect.x + (rect.w-w)/2)
+	y := float64(rect.y + (rect.h-h)/2)
+	return x, y
+}
+
+func (u *UI) addItemSprite(it *storage.Item) {
+	if it == nil || plist_R_sheet == nil {
+		return
+	}
+	var x, y float64
+	if it.Equipped {
+		x, y = u.equipItemPos(it)
+	} else {
+		x, y = u.bagItemPos(it)
+	}
+	u.ItemsCompents = append(u.ItemsCompents, NewItemSprite(it, plist_R_sheet, x, y))
+}
+
+func (u *UI) removeItemSprite(id int) {
+	dst := u.ItemsCompents[:0]
+	for _, v := range u.ItemsCompents {
+		if v.itemID != id {
+			dst = append(dst, v)
+		}
+	}
+	for i := len(dst); i < len(u.ItemsCompents); i++ {
+		u.ItemsCompents[i] = nil
+	}
+	u.ItemsCompents = dst
+}
+
+func (u *UI) pointOverButton(mx, my int) bool {
+	for _, v := range u.Compents {
+		if v.hasEvent == 1 && v.isDisplay &&
+			mx >= v.clickMinX && mx <= v.clickMaxX && my >= v.clickMinY && my <= v.clickMaxY {
+			return true
 		}
 	}
 	return false
 }
 
-// 添加物品到包裹 or 装备栏
-func (u *UI) AddItemToBag(mousex, mousey int, itemName string) bool {
-	//屏幕坐标转换成包裹坐标
-	x := int(mousey-254) / 29
-	y := int(mousex-413) / 29
-	sizeX, sizeY := tools.GetItemsCellSize(itemName)
-	if sizeX != 0 && sizeY != 0 {
-		//x y这个单元格有位置是否
-		if x >= 0 && x <= 3 && y >= 0 && y <= 9 && u.bag.BagLayout[x][y] == "" {
-			//是否相同size的时候
-			if sizeX == 1 && sizeY == 1 {
-				u.bag.BagLayout[x][y] = itemName
-				layoutX := 413 + y*29
-				layoutY := 254 + x*29
-				u.AddComponent(QuickCreateItems(float64(layoutX), float64(layoutY), itemName, plist_R_sheet, 1, u.ItemsEvent(), 1, true), tools.ISITEMS)
-				return true
-			} else {
-				//循环判断是否可以放下
-				for i := 0; i < sizeX; i++ {
-					for j := 0; j < sizeY; j++ {
-						if x+j > 3 || y+i > 9 || u.bag.BagLayout[x+j][y+i] != "" {
-							return false
-						}
-					}
-				}
-				name := strconv.Itoa(x) + "," + strconv.Itoa(y)
-				for i := 0; i < sizeX; i++ {
-					for j := 0; j < sizeY; j++ {
-						u.bag.BagLayout[x+j][y+i] = itemName + "_" + name
-					}
-				}
-				layoutX := 413 + y*29
-				layoutY := 254 + x*29
-				u.AddComponent(QuickCreateItems(float64(layoutX), float64(layoutY), itemName, plist_R_sheet, 1, u.ItemsEvent(), 1, true), tools.ISITEMS)
-				return true
+func (u *UI) clickButtons(mx, my int) bool {
+	handled := false
+	for _, v := range u.Compents {
+		if v.hasEvent == 1 && v.isDisplay &&
+			mx >= v.clickMinX && mx <= v.clickMaxX && my >= v.clickMinY && my <= v.clickMaxY {
+			if v.f != nil {
+				v.f(v)
+				handled = true
 			}
-		} else if mousex >= 397 && mousey >= 5 && mousex <= 705 && mousey <= 247 {
-			//判断是否放入装备栏
-			return u.JudgeCanToEquip(mousex, mousey, itemName)
-		} else {
-			return false
 		}
-	} else {
+	}
+	return handled
+}
+
+func (u *UI) overBagPanel(mx, my int) bool {
+	return mx >= bagPanelMinX && mx <= bagPanelMaxX && my >= bagPanelMinY && my <= bagPanelMaxY
+}
+
+func (u *UI) overEquipPanel(mx, my int) bool {
+	return mx >= equipPanelMinX && mx <= equipPanelMaxX && my >= equipPanelMinY && my <= equipPanelMaxY
+}
+
+// mouseBagCell 把鼠标位置转换成背包格坐标（严格限制在物品格区域内）。
+func (u *UI) mouseBagCell(mx, my int) (int, int, bool) {
+	if mx < bagOriginX || my < bagOriginY {
+		return 0, 0, false
+	}
+	col := (mx - bagOriginX) / cellPix
+	row := (my - bagOriginY) / cellPix
+	if row < 0 || row >= storage.BagRows || col < 0 || col >= storage.BagCols {
+		return 0, 0, false
+	}
+	return row, col, true
+}
+
+func (u *UI) equipSlotAt(mx, my int) (int, bool) {
+	for i, r := range equipSlotRects {
+		if mx >= r.x && mx < r.x+r.w && my >= r.y && my < r.y+r.h {
+			return i, true
+		}
+	}
+	return -1, false
+}
+
+// itemAtPoint 返回鼠标位置下的物品（支持多格物品任意格子、装备槽）。
+func (u *UI) itemAtPoint(mx, my int) *storage.Item {
+	if !status.Config.OpenBag {
+		return nil
+	}
+	if row, col, ok := u.mouseBagCell(mx, my); ok {
+		if it := u.bag.ItemAt(row, col); it != nil {
+			return it
+		}
+	}
+	if slot, ok := u.equipSlotAt(mx, my); ok {
+		if it := u.bag.EquippedAtSlot(slot); it != nil {
+			return it
+		}
+	}
+	return nil
+}
+
+func (u *UI) updateHover(mx, my int) {
+	u.hoverItemID = 0
+	if !status.Config.OpenBag || status.Config.IsTakeItem {
+		return
+	}
+	if it := u.itemAtPoint(mx, my); it != nil {
+		u.hoverItemID = it.ID
+	}
+}
+
+func (u *UI) pickupItem(it *storage.Item) {
+	if it == nil {
+		return
+	}
+	u.bag.RemoveByID(it.ID)
+	u.removeItemSprite(it.ID)
+	u.heldName = it.Name
+	status.Config.IsTakeItem = true
+	u.hoverItemID = 0
+}
+
+func (u *UI) equipHeldToSlot(name string, slot int) bool {
+	equipped, swapped, ok := u.bag.EquipHeld(name, slot)
+	if !ok {
 		return false
 	}
+	if swapped != nil {
+		// 被换下的旧装备已在背包中占好位置（保持原 ID），更新其精灵位置
+		u.removeItemSprite(swapped.ID)
+		u.addItemSprite(swapped)
+	}
+	u.addItemSprite(equipped)
+	if u.heldName == name && status.Config.IsTakeItem {
+		u.clearHeld()
+	}
+	return true
 }
 
-// 捡取物品到包裹
-func (u *UI) AddItemToBagByHand(x, y int, itemName string) {
-	xx := 413 + y*29
-	yy := 254 + x*29
-	u.AddComponent(QuickCreateItems(float64(xx), float64(yy), itemName, plist_R_sheet, 1, u.ItemsEvent(), 1, true), tools.ISITEMS)
-}
-
-// 从包裹删除物品
-func (u *UI) DelItemFromBag(imageX, imageY int) {
-	//屏幕坐标转换成包裹坐标
-	x := int(imageY-254) / 29
-	y := int(imageX-413) / 29
-	if x >= 0 && x <= 3 && y >= 0 && y <= 9 && u.bag.BagLayout[x][y] != "" {
-		if strings.Contains(u.bag.BagLayout[x][y], "_") {
-			itemName := u.bag.BagLayout[x][y]
-			for i := 0; i < 4; i++ {
-				for j := 0; j < 10; j++ {
-					if u.bag.BagLayout[i][j] == itemName {
-						u.bag.BagLayout[i][j] = ""
-					}
-				}
-			}
-		} else {
-			u.bag.BagLayout[x][y] = ""
+func (u *UI) quickEquip(it *storage.Item) {
+	slots := storage.PreferredEquipSlots(it.Name)
+	if len(slots) == 0 {
+		return
+	}
+	oldRow, oldCol := it.Row, it.Col
+	name := it.Name
+	// 先从背包拿起
+	u.bag.RemoveByID(it.ID)
+	u.removeItemSprite(it.ID)
+	// 优先放到空的可用槽位，否则交换第一个可用槽位
+	slot := slots[0]
+	for _, s := range slots {
+		if u.bag.EquippedAtSlot(s) == nil {
+			slot = s
+			break
 		}
-		for k, v := range u.ItemsCompents {
-			//根据具体的图片坐标删除 支持唯一性
-			if v.imagex == float64(imageX) && v.imagey == float64(imageY) {
-				if k != len(u.ItemsCompents)-1 {
-					u.ItemsCompents = append(u.ItemsCompents[:k], u.ItemsCompents[k+1:]...)
-				} else {
-					u.ItemsCompents = u.ItemsCompents[:k]
-				}
-			}
-		}
-	} else if xx, _, key := u.JudgeIsEquipArea(imageX, imageY); xx != 0 {
-		//删除装备栏
-		for k, v := range u.ItemsCompents {
-			//根据具体的图片坐标删除 支持唯一性
-			if v.imagex == float64(imageX) && v.imagey == float64(imageY) {
-				if k != len(u.ItemsCompents)-1 {
-					u.ItemsCompents = append(u.ItemsCompents[:k], u.ItemsCompents[k+1:]...)
-				} else {
-					u.ItemsCompents = u.ItemsCompents[:k]
-				}
-				u.bag.BagLayout[4][key] = ""
-				return
-			}
+	}
+	if !u.equipHeldToSlot(name, slot) {
+		// 失败则放回原格
+		if back, ok := u.bag.PlaceAt(name, oldRow, oldCol); ok {
+			u.addItemSprite(back)
 		}
 	}
 }
 
-// 重新绘制鼠标ICON
+func (u *UI) quickUnequip(it *storage.Item) {
+	moved, ok := u.bag.UnequipToBag(it.ID)
+	if !ok {
+		return
+	}
+	u.removeItemSprite(it.ID)
+	u.addItemSprite(moved)
+}
+
+// IsPointerOverUI 判断鼠标是否位于可交互 UI 控件/背包面板上。
+func (u *UI) IsPointerOverUI(x, y int) bool {
+	if u.pointOverButton(x, y) {
+		return true
+	}
+	if status.Config.OpenBag && (u.overBagPanel(x, y) || u.overEquipPanel(x, y)) {
+		return true
+	}
+	return false
+}
+
+// 重新绘制鼠标ICON（拿起物品时绘制物品图标跟随鼠标）
 func (u *UI) DrawMouseIcon(screen *ebiten.Image, mouseX, mouseY int) {
+	if status.Config.IsTakeItem && u.heldName != "" {
+		if img, _, _ := u.GetAnimator(tools.PlistR, u.heldName); img != nil {
+			b := img.Bounds()
+			opMouse.GeoM.Reset()
+			opMouse.Filter = ebiten.FilterLinear
+			opMouse.GeoM.Translate(float64(mouseX-b.Dx()/2), float64(mouseY-b.Dy()/2))
+			screen.DrawImage(img, opMouse)
+			return
+		}
+	}
 	opMouse.GeoM.Reset()
 	opMouse.Filter = ebiten.FilterLinear
 	opMouse.GeoM.Translate(float64(mouseX), float64(mouseY))
@@ -467,137 +818,6 @@ func (u *UI) DrawMouseIcon(screen *ebiten.Image, mouseX, mouseY int) {
 	} else {
 		screen.DrawImage(MouseIconTake, opMouse)
 	}
-
-}
-
-// 判断是否可以放入装备栏
-func (u *UI) JudgeCanToEquip(mousex, mousey int, itemName string) bool {
-	x, y, key := u.JudgeIsEquipArea(mousex, mousey)
-	if x != 0 && u.bag.BagLayout[4][key] == "" {
-		yy := plist_R_sheet.Sprites[itemName+".png"].SourceSize.Y
-		//左右手武器并且图片高度为2格的情况下
-		if (key == 1 || key == 2) && yy/28 == 2 {
-			y += 20
-		} else if (key == 1 || key == 2) && yy/28 == 4 {
-			//左右手武器并且图片高度为4格的情况下
-			y -= 15
-		}
-		u.bag.BagLayout[4][key] = itemName
-		u.AddComponent(QuickCreateItems(float64(x), float64(y), itemName, plist_R_sheet, 1, u.ItemsEvent(), 0, true), 0)
-		return true
-	} else {
-		return false
-	}
-}
-
-// 判断是否可以放入装备栏
-func (u *UI) InsertToEquip(mousex, mousey int, itemName string) bool {
-	x, y, key := u.JudgeIsEquipArea(mousex, mousey)
-	if x != 0 {
-		yy := plist_R_sheet.Sprites[itemName+".png"].SourceSize.Y
-		//左右手武器并且图片高度为2格的情况下
-		if (key == 1 || key == 2) && yy/28 == 2 {
-			y += 20
-		} else if (key == 1 || key == 2) && yy/28 == 4 {
-			//左右手武器并且图片高度为4格的情况下
-			y -= 15
-		}
-		u.bag.BagLayout[4][key] = itemName
-		u.AddComponent(QuickCreateItems(float64(x), float64(y), itemName, plist_R_sheet, 1, u.ItemsEvent(), 0, true), 0)
-		return true
-	} else {
-		return false
-	}
-}
-
-// 物品事件
-func (u *UI) ItemsEvent() func(i interfaces.SpriteInterface, x, y int) {
-	//注册监听
-	item_event := func(i interfaces.SpriteInterface, x, y int) {
-		if isClick.CompareAndSwap(false, true) {
-			go func() {
-				if !status.Config.IsTakeItem {
-					//拿起物品flag设置
-					status.Config.IsTakeItem = true
-					s := i.(*SpriteItems)
-					go func() {
-						time.Sleep(tools.CLOSEBTNSLEEP)
-						status.Config.Mouseoffset = 0
-					}()
-					//将拿起的物品放入临时区
-					u.tempBag[0] = s
-					mouseIconCopy = MouseIcon
-					img, _, _ := u.GetAnimator(tools.PlistR, s.imagesName)
-					MouseIcon = img
-					//拿起物品，从包裹中删除物品
-					u.DelItemFromBag(int(s.imagex), int(s.imagey))
-				}
-			}()
-		}
-	}
-	return item_event
-}
-
-// 判断鼠标是否位于装备区
-func (u *UI) JudgeIsEquipArea(mousex, mousey int) (int, int, uint8) {
-	if mousex >= 530 && mousey >= 3 && mousex <= 584 && mousey <= 54 {
-		//判断是否可以放入头盔
-		return 530, 3, 0
-	} else if mousex >= 416 && mousey >= 45 && mousex <= 469 && mousey <= 154 {
-		//判断是否可以放入左武器
-		return 416, 60, 1
-
-	} else if mousex >= 530 && mousey >= 74 && mousex <= 583 && mousey <= 154 {
-		//判断是否可以放入铠甲
-		return 530, 74, 4
-
-	} else if mousex >= 647 && mousey >= 45 && mousex <= 699 && mousey <= 154 {
-		//判断是否可以放入右武器
-		return 647, 60, 2
-
-	} else if mousex >= 414 && mousey >= 177 && mousex <= 468 && mousey <= 230 {
-		//判断是否可以放入手套
-		return 414, 177, 5
-
-	} else if mousex >= 646 && mousey >= 177 && mousex <= 699 && mousey <= 229 {
-		//判断是否可以放入鞋
-		return 646, 177, 9
-	} else if mousex >= 600 && mousey >= 32 && mousex <= 622 && mousey <= 58 {
-		//判断是否可以放入项链
-		return 600, 32, 3
-	} else if mousex >= 487 && mousey >= 177 && mousex <= 508 && mousey <= 204 {
-		//判断是否可以放入左戒指
-		return 487, 177, 6
-	} else if mousex >= 600 && mousey >= 177 && mousex <= 622 && mousey <= 205 {
-		//判断是否可以放入右戒指
-		return 600, 177, 8
-	} else if mousex >= 529 && mousey >= 178 && mousex <= 581 && mousey <= 203 {
-		//判断是否可以放入腰带
-		return 529, 178, 7
-	} else {
-		return 0, 0, 0
-	}
-}
-
-// 清空缓冲区物品信息 实现真正删除物品
-func (u *UI) ClearTempBag() string {
-	name := ""
-	//鼠标还原
-	if mouseIconCopy != nil {
-		MouseIcon = mouseIconCopy
-	}
-	//清理临时区
-	name = u.tempBag[0].imagesName
-	u.tempBag[0] = nil
-	//恢复防止双击的鼠标偏移量
-	status.Config.Mouseoffset = 500
-	go func() {
-		time.Sleep(tools.CLOSEBTNSLEEP)
-		isClick.Store(false)
-		status.Config.IsTakeItem = false
-		status.Config.IsDropDeal = false
-	}()
-	return name
 }
 
 func ChangeMouseicon(i uint) {
@@ -606,6 +826,5 @@ func ChangeMouseicon(i uint) {
 		change = true
 	default:
 		change = false
-
 	}
 }
