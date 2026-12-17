@@ -93,12 +93,27 @@ type UI struct {
 	lastHpClickTick int    // 上一次点击血瓶的 tick（用于双击判定）
 	hpHealText      string // 血瓶回血的浮动提示文字
 	hpHealUntil     int    // 浮动提示消失的 tick
+	hpHealX         int    // 回血飘字的中心 X（0 表示画在血瓶上方）
+	hpHealY         int    // 回血飘字的基准 Y
+
+	lastPotionTick  int // 上一次拿起背包血瓶的 tick（双击饮用的第一次点击）
+	lastPotionX     int // 上一次拿起血瓶时鼠标 X
+	lastPotionY     int // 上一次拿起血瓶时鼠标 Y
+	lastPotionID    int // 上一次拿起的血瓶物品 ID
+	potionHintUntil int // 背包血瓶“双击饮用”提示/说明用
 }
 
 const (
 	hpGlobeDoubleClickTicks = 26   // 血瓶双击判定间隔（tick，约 0.43 秒）
 	hpGlobeHealRatio        = 0.08 // 双击血瓶恢复最大生命的比例（小幅回血）
+	hpPotionHealRatio       = 0.08 // 饮用背包里的红色血瓶恢复最大生命的比例（小幅回血）
+	hpPotionDoubleClickDist = 26   // 背包血瓶双击允许的鼠标偏移（像素）
 )
+
+// isHPPotion 判断物品是否为可饮用的红色回血药水。
+func isHPPotion(name string) bool {
+	return name == "HP0"
+}
 
 // pressAnim 按钮按下动画：显示按下图 12 帧（约 200ms）后恢复并执行回调。
 type pressAnim struct {
@@ -303,6 +318,9 @@ func (u *UI) ClearSlice(cap int) {
 	u.lastHpClickTick = 0
 	u.hpHealText = ""
 	u.hpHealUntil = 0
+	u.hpHealX, u.hpHealY = 0, 0
+	u.lastPotionTick = 0
+	u.lastPotionID = 0
 	status.Config.IsTakeItem = false
 }
 
@@ -333,17 +351,17 @@ func (u *UI) doubleClickHPGlobe() bool {
 	return true
 }
 
-// healFromHPGlobe 按最大生命的固定小比例回血，并弹出 "+N" 浮动提示。
-func (u *UI) healFromHPGlobe() {
+// healPlayerPct 按最大生命的固定小比例回血，并弹出 "+N" 浮动提示。
+// ok 为 true 表示确实回复了生命；满血/阵亡时返回 false 并给出提示。
+func (u *UI) healPlayerPct(ratio float64, tx, ty int) bool {
 	if status.Config.PlayerDead || status.Config.PlayerMaxHP <= 0 {
-		return
+		return false
 	}
 	if status.Config.PlayerHP >= status.Config.PlayerMaxHP {
-		u.hpHealText = "生命已满"
-		u.hpHealUntil = u.tick + 40
-		return
+		u.showHealText("生命已满", tx, ty, 40)
+		return false
 	}
-	heal := int(math.Ceil(float64(status.Config.PlayerMaxHP) * hpGlobeHealRatio))
+	heal := int(math.Ceil(float64(status.Config.PlayerMaxHP) * ratio))
 	if heal < 1 {
 		heal = 1
 	}
@@ -352,8 +370,29 @@ func (u *UI) healFromHPGlobe() {
 	}
 	status.Config.PlayerHP += heal
 	status.Config.PlayerHurtFlash = 0
-	u.hpHealText = fmt.Sprintf("+%d", heal)
-	u.hpHealUntil = u.tick + 45
+	u.showHealText(fmt.Sprintf("+%d", heal), tx, ty, 45)
+	return true
+}
+
+// showHealText 在 (tx,ty) 上方显示回血浮动文字；tx/ty 为 0 时画在左侧血瓶上方。
+func (u *UI) showHealText(text string, tx, ty, ttl int) {
+	u.hpHealText = text
+	u.hpHealUntil = u.tick + ttl
+	if tx == 0 && ty == 0 {
+		gx, gy, gw, _ := u.hpGlobeRect()
+		tx, ty = int(gx+gw/2), int(gy-8)
+	}
+	u.hpHealX, u.hpHealY = tx, ty
+}
+
+// healFromHPGlobe 双击左侧血瓶：按最大生命的小比例回血。
+func (u *UI) healFromHPGlobe() {
+	u.healPlayerPct(hpGlobeHealRatio, 0, 0)
+}
+
+// consumeHPPotion 饮用背包里的红色血瓶：回少量生命，返回 true 表示已消耗。
+func (u *UI) consumeHPPotion(mx, my int) bool {
+	return u.healPlayerPct(hpPotionHealRatio, mx, my-18)
 }
 
 // drawHPGlobeHint 在血瓶旁绘制双击回血提示与回血飘字。
@@ -363,7 +402,7 @@ func (u *UI) drawHPGlobeHint(screen *ebiten.Image) {
 	}
 	gx, gy, gw, _ := u.hpGlobeRect()
 	if u.tick < u.hpHealUntil && u.hpHealText != "" {
-		// 回血飘字：从血瓶上方缓缓上浮并淡出
+		// 回血飘字：从触发位置缓缓上浮并淡出
 		left := u.hpHealUntil - u.tick
 		rise := float64(45-left) * 0.35
 		alpha := 110.0
@@ -378,7 +417,11 @@ func (u *UI) drawHPGlobeHint(screen *ebiten.Image) {
 		if u.hpHealText == "生命已满" {
 			col = color.RGBA{R: 230, G: 226, B: 190, A: 255}
 		}
-		u.fCont.Render(screen, 1, int(gx+gw/2)-tw/2, int(gy-8-rise), u.hpHealText, 8, alpha, col)
+		tx, ty := u.hpHealX, u.hpHealY
+		if tx == 0 && ty == 0 {
+			tx, ty = int(gx+gw/2), int(gy-8)
+		}
+		u.fCont.Render(screen, 1, tx-tw/2, int(float64(ty)-rise), u.hpHealText, 8, alpha, col)
 		return
 	}
 	if status.Config.IsTakeItem || status.Config.OpenBag {
@@ -632,6 +675,8 @@ func (u *UI) drawTooltip(screen *ebiten.Image, it *storage.Item, mx, my int) {
 	hint := "左键：拿起"
 	if it.Equipped {
 		hint = "左键：拿起  右键：脱下"
+	} else if isHPPotion(it.Name) {
+		hint = "左键：拿起  双击：饮用回血"
 	} else if len(storage.PreferredEquipSlots(it.Name)) > 0 {
 		hint = "左键：拿起  右键：装备"
 	}
@@ -706,6 +751,19 @@ func (u *UI) EventLoop(mouseX, mouseY int) {
 		}
 		if status.Config.IsTakeItem && u.heldName != "" {
 			status.Config.ClickHandled = true
+			// 0) 双击背包里的红色血瓶：拿起后原地再点一次即饮用回血
+			if isHPPotion(u.heldName) && u.lastPotionTick > 0 &&
+				u.tick-u.lastPotionTick <= hpGlobeDoubleClickTicks &&
+				absInt(mouseX-u.lastPotionX) <= hpPotionDoubleClickDist &&
+				absInt(mouseY-u.lastPotionY) <= hpPotionDoubleClickDist {
+				u.lastPotionTick = -hpGlobeDoubleClickTicks
+				if u.consumeHPPotion(mouseX, mouseY) {
+					// 拿起时物品已从背包移除，这里清掉手持状态即可完成消耗
+					u.clearHeld()
+					u.updateHover(mouseX, mouseY)
+				}
+				return
+			}
 			// 1) 放到背包面板内：按鼠标附近找空位
 			if u.overBagPanel(mouseX, mouseY) {
 				var (
@@ -757,6 +815,12 @@ func (u *UI) EventLoop(mouseX, mouseY int) {
 		if status.Config.OpenBag {
 			if it := u.itemAtPoint(mouseX, mouseY); it != nil {
 				u.pickupItem(it)
+				if isHPPotion(it.Name) {
+					// 记录第一次点击的位置与时间，供第二次点击判定“双击饮用”
+					u.lastPotionTick = u.tick
+					u.lastPotionX, u.lastPotionY = mouseX, mouseY
+					u.lastPotionID = it.ID
+				}
 				status.Config.ClickHandled = true
 				u.updateHover(mouseX, mouseY)
 				return
@@ -1053,4 +1117,12 @@ func ChangeMouseicon(i uint) {
 	default:
 		change = false
 	}
+}
+
+// absInt 返回整数绝对值。
+func absInt(v int) int {
+	if v < 0 {
+		return -v
+	}
+	return v
 }
