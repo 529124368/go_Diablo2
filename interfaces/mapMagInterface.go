@@ -21,4 +21,8 @@ type MapInterface interface {
 	StartDropItem(name string)
 	// PlayerAttack 结算一次玩家近战攻击（px,py 为玩家锚点，aimX,aimY 为瞄准的世界坐标，skill 为范围技能）
 	PlayerAttack(px, py, aimX, aimY float64, skill bool)
+	// TargetMonsterAt 返回世界坐标 (wx,wy) 点击到的存活怪物 ID，未点中返回 0
+	TargetMonsterAt(wx, wy float64) int
+	// MonsterPos 返回指定怪物当前的锚点 (x,y) 与脚底 (footX,footY) 世界坐标；怪物不存在或已死亡时 ok=false
+	MonsterPos(id int) (x, y, footX, footY float64, ok bool)
 }

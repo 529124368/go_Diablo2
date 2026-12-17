@@ -62,11 +62,21 @@ const (
 	groundAnimEnd       = 16
 	groundPickupRange   = 95.0
 	groundLabelToastTtl = 60
-	groundIconMax       = 40.0 // 地面物品图标最大显示边长（像素）
-	groundPickupPad     = 6.0
+	groundNameGap       = 10.0 // 物品名称标签与闪光点之间的间距
+	groundPickupRadius  = 28.0 // 鼠标点选/悬停地面物品的判定半径
+	groundNameBoxH      = 15.0 // 名称标签高度
 	impRespawnTicks     = 1200 // 红色小鬼死亡后 20 秒重生
 	reviveDelayTick     = 180  // 玩家阵亡后 3 秒复活（与 human 包保持一致）
+
+	// 玩家脚底相对锚点的偏移（与 human 包的 footOffsetX/Y 保持一致）
+	playerFootOffX = -3.0
+	playerFootOffY = 30.0
 )
+
+// playerFoot 把玩家锚点换算为脚底世界坐标。
+func playerFoot(px, py float64) (float64, float64) {
+	return px + playerFootOffX, py + playerFootOffY
+}
 
 // 红色小鬼掉落物品表
 var impDrops = []string{"HP0", "HP0", "MP0", "MP0", "ring", "book", "blet", "dun", "sword-1", "body-4", "shose", "neck"}
@@ -80,6 +90,7 @@ type TownE1 struct {
 	floatTexts        []*floatText    //战斗飘字
 	impRespawns       []impRespawn    //等待重生的红色小鬼
 	nextDropID        int
+	nextMonsterID     int
 	op                []*ebiten.DrawImageOptions
 	xyPos             [17]postion
 	bag               *storage.Bag
@@ -211,21 +222,10 @@ func (t *TownE1) spawnImp(x, y float64) *monster.MonsterAI {
 		m.LoadImages("FC", "/monster/", 1)
 	}
 	m.SetupRedImp()
+	t.nextMonsterID++
+	m.SetID(t.nextMonsterID)
 	t.MonsterAI = append(t.MonsterAI, m)
 	return m
-}
-
-// 地面物品图标：返回图集图片、显示尺寸与缩放比例。图集缺失时返回 nil。
-func (t *TownE1) groundIcon(name string) (*ebiten.Image, float64, float64) {
-	img, w, h := layout.ItemAtlasImage(name)
-	if img == nil || w <= 0 || h <= 0 {
-		return nil, 24, 24
-	}
-	scale := groundIconMax / math.Max(float64(w), float64(h))
-	if scale > 1 {
-		scale = 1
-	}
-	return img, float64(w) * scale, float64(h) * scale
 }
 
 // 加载动画坐标
@@ -257,11 +257,6 @@ func (t *TownE1) footWalkable(fx, fy float64) bool {
 	return t.GetBlock1Aera(tx, ty) || t.GetBlock1AeraUpdate(tx, ty)
 }
 
-// monsterCanStand 判断怪物锚点位于 (ax,ay) 时脚底是否可站立。
-func (t *TownE1) monsterCanStand(ax, ay float64) bool {
-	return t.footWalkable(ax+monster.FootOffX, ay+monster.FootOffY)
-}
-
 // Update 固定 60TPS 更新地图对象：NPC/怪物 AI 与战斗、地面掉落动画、拾取交互、战斗飘字与地图缓存清理。
 func (t *TownE1) Update(mx, my int, playerX, playerY float64) {
 	t.mouseX, t.mouseY = mx, my
@@ -282,9 +277,8 @@ func (t *TownE1) Update(mx, my int, playerX, playerY float64) {
 		}
 	}
 
-	// 玩家脚底世界坐标（与 human 包的 footOffsetX/footOffsetY 保持一致）
-	footX := playerX - 110
-	footY := playerY + 70
+	// 玩家脚底世界坐标（与 human 包保持一致）
+	footX, footY := playerFoot(playerX, playerY)
 
 	// 怪物更新（追击 / 攻击玩家 / 受击 / 死亡淡出）
 	alive := t.MonsterAI[:0]
@@ -293,7 +287,7 @@ func (t *TownE1) Update(mx, my int, playerX, playerY float64) {
 			continue
 		}
 		if !v.IsDead() || !v.Removable() {
-			v.Update(footX, footY, status.Config.PlayerDead, t.monsterCanStand, t.hurtPlayer)
+			v.Update(footX, footY, status.Config.PlayerDead, t.footWalkable, t.hurtPlayer)
 		}
 		if v.Removable() {
 			hx, hy := v.Home()
@@ -360,11 +354,12 @@ func (t *TownE1) Update(mx, my int, playerX, playerY float64) {
 			if it.dropping {
 				continue
 			}
-			_, iw, ih := t.groundIcon(it.name)
 			cx, cy := it.pos.x, it.pos.y
-			// 鼠标需在物品图标附近，且角色脚底在拾取范围内，取离鼠标最近的一个
-			if mwx < cx-iw/2-groundPickupPad || mwx > cx+iw/2+groundPickupPad ||
-				mwy < cy-ih/2-groundPickupPad || mwy > cy+ih/2+groundPickupPad {
+			// 鼠标落在闪光点附近或名称标签上都可拾取，取离鼠标最近的一个
+			inPoint := math.Hypot(cx-mwx, cy-mwy) <= groundPickupRadius
+			lx, ly, lw, lh := t.groundLabelBox(it)
+			inLabel := mwx >= lx && mwx <= lx+lw && mwy >= ly && mwy <= ly+lh
+			if !inPoint && !inLabel {
 				continue
 			}
 			if math.Hypot(cx-footX, cy-footY) > groundPickupRange {
@@ -499,12 +494,13 @@ func (t *TownE1) hurtPlayer(dmg int) {
 	}
 	status.Config.PlayerHP -= dmg
 	status.Config.PlayerHurtFlash = 10
-	t.spawnFloat(t.playerX-110, t.playerY+70-78, "-"+strconv.Itoa(dmg), 1.0, 0.36, 0.3, false)
+	fx, fy := playerFoot(t.playerX, t.playerY)
+	t.spawnFloat(fx, fy-78, "-"+strconv.Itoa(dmg), 1.0, 0.36, 0.3, false)
 	if status.Config.PlayerHP <= 0 {
 		status.Config.PlayerHP = 0
 		status.Config.PlayerDead = true
 		status.Config.ReviveTicks = reviveDelayTick
-		t.spawnFloat(t.playerX-110, t.playerY+70-96, "你被击败了", 1.0, 0.3, 0.25, true)
+		t.spawnFloat(fx, fy-96, "你被击败了", 1.0, 0.3, 0.25, true)
 	}
 }
 
@@ -513,7 +509,7 @@ func (t *TownE1) hurtPlayer(dmg int) {
 // 技能（战吼）：命中以自身为圆心、半径 155 内的所有怪物，伤害更高。
 // px,py 为玩家锚点；aimX,aimY 为瞄准的世界坐标。
 func (t *TownE1) PlayerAttack(px, py, aimX, aimY float64, skill bool) {
-	footX, footY := px-110, py+70
+	footX, footY := playerFoot(px, py)
 	ax, ay := aimX-footX, aimY-footY
 	al := math.Hypot(ax, ay)
 	if al > 1e-6 {
@@ -522,6 +518,7 @@ func (t *TownE1) PlayerAttack(px, py, aimX, aimY float64, skill bool) {
 	} else {
 		al = 0
 	}
+	const meleeRange = 120.0
 	hitAny := false
 	for _, m := range t.MonsterAI {
 		if m == nil || m.IsDead() {
@@ -531,16 +528,16 @@ func (t *TownE1) PlayerAttack(px, py, aimX, aimY float64, skill bool) {
 		dx, dy := mx-footX, my-footY
 		d := math.Hypot(dx, dy)
 		if skill {
-			if d > 155 {
+			if d > 160 {
 				continue
 			}
 		} else {
-			if d > 108 {
+			if d > meleeRange {
 				continue
 			}
-			// 正面扇形判定（约 ±84°），避免背后的怪也被砍到
+			// 正面扇形判定（约 ±90°），避免背后的怪也被砍到
 			if al > 0 && d > 1 {
-				if (dx*ax+dy*ay)/d < 0.1 {
+				if (dx*ax+dy*ay)/d < 0.0 {
 					continue
 				}
 			}
@@ -567,6 +564,53 @@ func (t *TownE1) onMonsterKilled(m *monster.MonsterAI) {
 	name := impDrops[rand.Intn(len(impDrops))]
 	t.StartDropItemAt(name, mx, my)
 	t.spawnFloat(mx, my-74, "击杀!", 1.0, 0.85, 0.35, true)
+}
+
+// TargetMonsterAt 返回世界坐标 (wx,wy) 点击到的存活怪物 ID，未点中返回 0。
+// 先按怪物实际身体范围命中；都没命中时，把点击点附近 28px 内最近的怪物作为容错目标。
+func (t *TownE1) TargetMonsterAt(wx, wy float64) int {
+	bestID := 0
+	bestDist := math.MaxFloat64
+	for _, m := range t.MonsterAI {
+		if m == nil || m.IsDead() {
+			continue
+		}
+		if m.HitTest(wx, wy) {
+			d := math.Hypot(m.X-wx, m.Y-wy)
+			if d < bestDist {
+				bestDist = d
+				bestID = m.ID()
+			}
+		}
+	}
+	if bestID != 0 {
+		return bestID
+	}
+	const assist = 28.0
+	for _, m := range t.MonsterAI {
+		if m == nil || m.IsDead() {
+			continue
+		}
+		d := math.Hypot(m.X-wx, m.Y-wy)
+		if d <= assist && d < bestDist {
+			bestDist = d
+			bestID = m.ID()
+		}
+	}
+	return bestID
+}
+
+// MonsterPos 返回指定怪物当前的锚点与脚底世界坐标。
+func (t *TownE1) MonsterPos(id int) (x, y, footX, footY float64, ok bool) {
+	if id == 0 {
+		return 0, 0, 0, 0, false
+	}
+	for _, m := range t.MonsterAI {
+		if m != nil && m.ID() == id && !m.IsDead() {
+			return m.X, m.Y, m.FootX(), m.FootY(), true
+		}
+	}
+	return 0, 0, 0, 0, false
 }
 
 // spawnFloat 添加一条战斗飘字（世界坐标 x,y 为文字中心）。
@@ -604,20 +648,33 @@ func (t *TownE1) drawRectSimple(screen *ebiten.Image, x, y, w, h float64, r, g, 
 	screen.DrawImage(t.hudWhite, &t.rectOp)
 }
 
-// drawGroundLabel 在物品上方绘制紧凑的名称标签（仅悬停时显示，保持画面整洁）。
-func (t *TownE1) drawGroundLabel(screen *ebiten.Image, it *groundItem, screenX, screenY float64, iw, ih int) {
+// groundLabelBox 计算地面物品名称标签在世界坐标下的矩形（用于鼠标悬停/点击判定）。
+func (t *TownE1) groundLabelBox(it *groundItem) (x, y, w, h float64) {
+	text := tools.ItemDisplayName(it.name)
+	tw := 28
+	if t.Fonts != nil {
+		tw = t.Fonts.Measure(1, text)
+	}
+	w = float64(tw + 10)
+	h = groundNameBoxH
+	x = it.pos.x - w/2
+	y = it.pos.y - groundNameGap - h
+	return
+}
+
+// drawGroundLabel 在闪光点上方绘制物品名称（只显示名称，不显示物品图标）。
+func (t *TownE1) drawGroundLabel(screen *ebiten.Image, it *groundItem, cx, cy float64, hovered bool) {
 	if t.Fonts == nil {
 		return
 	}
 	text := tools.ItemDisplayName(it.name)
 	tw := t.Fonts.Measure(1, text)
-	padX, padY := 5, 3
-	w := float64(tw + padX*2)
-	h := float64(15)
-	x := screenX + float64(iw)/2 - w/2
-	y := screenY - h - 3
+	w := float64(tw + 10)
+	h := groundNameBoxH
+	x := cx - w/2
+	y := cy - groundNameGap - h
 	if y < 2 {
-		y = screenY + float64(ih) + 3
+		y = cy + groundNameGap
 	}
 	if x < 2 {
 		x = 2
@@ -625,18 +682,61 @@ func (t *TownE1) drawGroundLabel(screen *ebiten.Image, it *groundItem, screenX, 
 	if x+w > float64(tools.LAYOUTX)-2 {
 		x = float64(tools.LAYOUTX) - w - 2
 	}
-	t.drawRectSimple(screen, x-1, y-1, w+2, h+2, 0.42, 0.35, 0.22, 0.95)
-	t.drawRectSimple(screen, x, y, w, h, 0.04, 0.04, 0.05, 0.88)
-	t.Fonts.Render(screen, 1, int(x)+padX, int(y)+padY+10, text, 7.2, 150, color.RGBA{R: 255, G: 232, B: 168, A: 255})
+	if hovered {
+		t.drawRectSimple(screen, x-1, y-1, w+2, h+2, 1.0, 0.86, 0.46, 0.95)
+		t.drawRectSimple(screen, x, y, w, h, 0.10, 0.08, 0.04, 0.92)
+		t.Fonts.Render(screen, 1, int(x)+5, int(y)+13, text, 7.2, 150, color.RGBA{R: 255, G: 248, B: 210, A: 255})
+	} else {
+		t.drawRectSimple(screen, x-1, y-1, w+2, h+2, 0.30, 0.25, 0.16, 0.80)
+		t.drawRectSimple(screen, x, y, w, h, 0.04, 0.04, 0.05, 0.72)
+		t.Fonts.Render(screen, 1, int(x)+5, int(y)+13, text, 7.2, 150, color.RGBA{R: 255, G: 228, B: 174, A: 235})
+	}
 }
 
-// 渲染掉落物品
-// 直接绘制物品图集中的真实图标（不再使用极小且几乎看不见的 box_*.png 特效帧），
-// 带落地弹跳/淡入动画、地面阴影、悬停高亮与名称标签，并叠加战斗飘字与提示消息。
+// drawSparkle 在 (cx,cy) 绘制一个闪烁的小亮点，用来代替过大的物品图标：
+// 中心亮核 + 十字星芒 + 柔和光晕，随时间脉动；悬停时更亮更大。
+func (t *TownE1) drawSparkle(screen *ebiten.Image, cx, cy, alpha float64, hovered bool) {
+	if alpha <= 0 {
+		return
+	}
+	// 每帧固定 60TPS：用 tick 做脉动，同时按坐标错开相位，避免所有掉落点同步闪烁
+	phase := float64(t.tick)*0.16 + (cx+cy)*0.03
+	pulse := 0.5 + 0.5*math.Sin(phase)
+	if hovered {
+		pulse = 1
+	}
+	// 外圈光晕
+	glow := 9.0 + 5.0*pulse
+	if hovered {
+		glow += 5
+	}
+	t.drawRectSimple(screen, cx-glow/2, cy-glow/2, glow, glow, 1.0, 0.86, 0.45, 0.16*alpha*(0.4+0.6*pulse))
+	// 细一层高亮光晕，让亮点在暗/亮地砖上都显眼
+	mid := 4.0 + 2.5*pulse
+	if hovered {
+		mid += 2
+	}
+	t.drawRectSimple(screen, cx-mid/2, cy-mid/2, mid, mid, 1.0, 0.92, 0.6, 0.38*alpha)
+	// 十字星芒
+	ray := 3.0 + 4.0*pulse
+	if hovered {
+		ray += 3
+	}
+	ray *= 0.55 + 0.45*math.Abs(math.Sin(float64(t.tick)*0.13))
+	t.drawRectSimple(screen, cx-ray, cy-0.5, ray*2, 1.0, 1.0, 0.94, 0.68, 0.80*alpha)
+	t.drawRectSimple(screen, cx-0.5, cy-ray, 1.0, ray*2, 1.0, 0.94, 0.68, 0.80*alpha)
+	// 中心亮核
+	core := 2.0 + pulse
+	if hovered {
+		core += 1
+	}
+	t.drawRectSimple(screen, cx-core/2, cy-core/2, core, core, 1.0, 0.99, 0.9, alpha)
+}
+
+// 渲染掉落物品：地面只画一个闪烁的小亮点 + 物品名称（不再绘制过大的物品图标），
+// 并叠加战斗飘字与提示消息。
 func (t *TownE1) RenderDropItems(screen *ebiten.Image, offsetX, offsetY float64, playX, playY float64, mx, my int) {
-	var op ebiten.DrawImageOptions
 	for _, it := range t.dropItemsList {
-		img, dw, dh := t.groundIcon(it.name)
 		cx := it.pos.x + offsetX
 		cy := it.pos.y + offsetY
 		// 落地动画进度 0..1
@@ -649,41 +749,19 @@ func (t *TownE1) RenderDropItems(screen *ebiten.Image, offsetX, offsetY float64,
 				anim = 1
 			}
 		}
-		hop, alpha, scaleMul := 0.0, 1.0, 1.0
+		yOff, alpha := 0.0, 1.0
 		if it.dropping {
-			hop = math.Sin(anim*math.Pi) * 18
-			alpha = anim * 3
+			// 从上方落下到落点，同时淡入
+			rem := 1 - anim
+			yOff = -rem * rem * 16
+			alpha = anim * 2.5
 			if alpha > 1 {
 				alpha = 1
 			}
-			scaleMul = 1.18 - 0.18*anim
 		}
-		// 落地阴影
-		sw := dw * 0.6
-		if sw < 12 {
-			sw = 12
-		}
-		t.drawRectSimple(screen, cx-sw/2, cy+dh/2-2, sw, 4, 0, 0, 0, 0.42*alpha)
-		if it.id == t.hoverItemID {
-			// 悬停高亮
-			t.drawRectSimple(screen, cx-dw/2-5, cy-dh/2-5, dw+10, dh+10, 0.95, 0.82, 0.4, 0.3)
-		}
-		if img == nil {
-			// 图集缺失时的兜底方块，保证物品任何时候都可见
-			t.drawRectSimple(screen, cx-9, cy-9, 18, 18, 0.78, 0.62, 0.26, alpha)
-		} else {
-			op = ebiten.DrawImageOptions{}
-			op.Filter = ebiten.FilterLinear
-			op.GeoM.Scale(scaleMul, scaleMul)
-			op.GeoM.Translate(cx-dw*scaleMul/2, cy-dh*scaleMul/2-hop)
-			if alpha < 1 {
-				op.ColorM.Scale(1, 1, 1, alpha)
-			}
-			screen.DrawImage(img, &op)
-		}
-		if it.id == t.hoverItemID && !status.Config.IsTakeItem {
-			t.drawGroundLabel(screen, it, cx-dw/2, cy-dh/2-hop, int(dw), int(dh))
-		}
+		hovered := it.id == t.hoverItemID && !status.Config.IsTakeItem
+		t.drawSparkle(screen, cx, cy+yOff, alpha, hovered)
+		t.drawGroundLabel(screen, it, cx, cy+yOff, hovered)
 	}
 	// 战斗飘字（伤害数字 / 击杀 / 战吼 / 阵亡提示）
 	if t.Fonts != nil {

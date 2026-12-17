@@ -12,11 +12,23 @@ import (
 	"github.com/hajimehoshi/ebiten/v2"
 )
 
-// 怪物逻辑脚点相对锚点的偏移（与玩家一致：脚底用于距离/碰撞判定）
+// 脚底逻辑点相对锚点的偏移基准（按 Scale 缩放）。
+// 与精灵实际绘制位置对齐：站立帧脚底约在锚点下方 32px、略偏左 1.5px，
+// 这样怪物追击/攻击距离、玩家点击命中与画面看到的位置一致。
 const (
-	FootOffX = -110.0
-	FootOffY = 70.0
+	footBaseOffX = -1.5
+	footBaseOffY = 32.0
+)
 
+// FootOffset 返回指定缩放比例下脚底相对锚点的偏移。
+func FootOffset(scale float64) (float64, float64) {
+	if scale <= 0 {
+		scale = 1
+	}
+	return footBaseOffX * scale, footBaseOffY * scale
+}
+
+const (
 	attackTotalTicks = 20 // 攻击动画总时长（10 帧 × FrameSpeed 2）
 	attackStrikeTick = 10 // 动画进行到一半时结算伤害
 	deadFadeTicks    = 36 // 死亡后淡出时长
@@ -53,6 +65,7 @@ type MonsterAI struct {
 	TintR, TintG, TintB float64 // 颜色染色（红色小鬼偏红）
 
 	homeX, homeY      float64 // 出生点锚点（死亡后在此坐标重生）
+	id                int     // 怪物唯一编号（供玩家锁定目标）
 	dead              bool    // 是否已死亡
 	deadTicks         int     // 死亡后经过的 tick（用于淡出与移除）
 	hitFlash          int     // 受击闪白剩余 tick
@@ -117,10 +130,41 @@ func (p *MonsterAI) SetupRedImp() {
 }
 
 // FootX / FootY 返回怪物脚底世界坐标（用于战斗距离判定与掉落物落点）。
-func (p *MonsterAI) FootX() float64 { return p.X + FootOffX }
-func (p *MonsterAI) FootY() float64 { return p.Y + FootOffY }
+func (p *MonsterAI) FootX() float64 {
+	ox, _ := FootOffset(p.Scale)
+	return p.X + ox
+}
+func (p *MonsterAI) FootY() float64 {
+	_, oy := FootOffset(p.Scale)
+	return p.Y + oy
+}
 func (p *MonsterAI) Foot() (float64, float64) {
 	return p.FootX(), p.FootY()
+}
+
+// ID 返回怪物唯一编号（0 表示尚未分配）。
+func (p *MonsterAI) ID() int { return p.id }
+
+// SetID 设置怪物唯一编号（由地图管理统一分配）。
+func (p *MonsterAI) SetID(id int) { p.id = id }
+
+// HitTest 判断世界坐标 (wx,wy) 是否点在该怪物身体上（按当前绘制位置与缩放估算）。
+// 判定框比精灵主体略大，鼠标点在怪物身上或边缘都能选中，解决“点怪打不中”的问题。
+func (p *MonsterAI) HitTest(wx, wy float64) bool {
+	if p.dead {
+		return false
+	}
+	s := p.Scale
+	if s <= 0 {
+		s = 1
+	}
+	hw := 26 * s
+	if hw < 20 {
+		hw = 20
+	}
+	top := p.Y - 40*s
+	bot := p.Y + 36*s
+	return wx >= p.X-hw && wx <= p.X+hw && wy >= top && wy <= bot
 }
 
 // Home 返回出生点锚点。
@@ -163,8 +207,8 @@ func (p *MonsterAI) TakeDamage(dmg int) bool {
 }
 
 // Update 固定 60TPS 更新怪物：战斗（追击/攻击/受击/死亡淡出）与巡逻。
-// playerFootX/Y 为玩家脚底世界坐标；canStand 判断某个锚点位置是否可站立。
-func (p *MonsterAI) Update(playerFootX, playerFootY float64, playerDead bool, canStand func(ax, ay float64) bool, hitPlayer func(dmg int)) {
+// playerFootX/Y 为玩家脚底世界坐标；canStand 判断某个脚底坐标 (fx,fy) 是否可站立。
+func (p *MonsterAI) Update(playerFootX, playerFootY float64, playerDead bool, canStand func(fx, fy float64) bool, hitPlayer func(dmg int)) {
 	if p.dead {
 		p.deadTicks++
 		return
@@ -202,7 +246,7 @@ func (p *MonsterAI) Update(playerFootX, playerFootY float64, playerDead bool, ca
 }
 
 // updateCombat 追击并攻击玩家。
-func (p *MonsterAI) updateCombat(dx, dy, dist float64, canStand func(ax, ay float64) bool, hitPlayer func(dmg int)) {
+func (p *MonsterAI) updateCombat(dx, dy, dist float64, canStand func(fx, fy float64) bool, hitPlayer func(dmg int)) {
 	p.moving = false
 	dir := tools.Dir8FromVector(dx, dy)
 
@@ -253,12 +297,13 @@ func (p *MonsterAI) updateCombat(dx, dy, dist float64, canStand func(ax, ay floa
 	step := spd / 60.0
 	vx := dx / dist * step
 	vy := dy / dist * step
+	fx, fy := p.FootX(), p.FootY()
 	moved := false
-	if canStand == nil || canStand(p.X+vx, p.Y) {
+	if canStand == nil || canStand(fx+vx, fy) {
 		p.X += vx
 		moved = true
 	}
-	if canStand == nil || canStand(p.X, p.Y+vy) {
+	if canStand == nil || canStand(p.FootX(), fy+vy) {
 		p.Y += vy
 		moved = true
 	}
@@ -277,7 +322,7 @@ func (p *MonsterAI) updateCombat(dx, dy, dist float64, canStand func(ax, ay floa
 }
 
 // updatePatrol 非战斗状态：沿预设路径点巡逻（没有路径则原地待机）。
-func (p *MonsterAI) updatePatrol(canStand func(ax, ay float64) bool) {
+func (p *MonsterAI) updatePatrol(canStand func(fx, fy float64) bool) {
 	if len(p.AIpath) == 0 {
 		if p.State != tools.IDLE {
 			p.State = tools.IDLE
@@ -302,15 +347,16 @@ func (p *MonsterAI) updatePatrol(canStand func(ax, ay float64) bool) {
 			p.State = tools.IDLE
 			p.Counts = 0
 		} else {
-			nx := p.X + dx/dist*step
-			ny := p.Y + dy/dist*step
+			vx := dx / dist * step
+			vy := dy / dist * step
+			fx, fy := p.FootX(), p.FootY()
 			moved := false
-			if canStand == nil || canStand(nx, p.Y) {
-				p.X = nx
+			if canStand == nil || canStand(fx+vx, fy) {
+				p.X += vx
 				moved = true
 			}
-			if canStand == nil || canStand(p.X, ny) {
-				p.Y = ny
+			if canStand == nil || canStand(p.FootX(), fy+vy) {
+				p.Y += vy
 				moved = true
 			}
 			if moved {

@@ -9,9 +9,11 @@ import (
 )
 
 const (
-	// 角色逻辑脚点相对锚点的偏移，保持与原版一致（用于把世界坐标换算到地砖）
-	footOffsetX = -110.0
-	footOffsetY = 70.0
+	// 角色逻辑脚点相对锚点的偏移：与角色精灵实际画出来的脚底位置对齐
+	//（站立帧脚底约在锚点下方 30px、略偏左 3px），
+	// 这样碰撞、寻路、拾取范围、战斗距离都和玩家看到的角色位置一致。
+	footOffsetX = -3.0
+	footOffsetY = 30.0
 
 	diagCost   = 1.4142135623730951
 	maxStepLen = 64.0 // 单次寻路最大搜索半径（格）
@@ -215,9 +217,10 @@ func (p *Player) findTilePath(sx, sy, gx, gy int) ([]gridPoint, bool) {
 }
 
 // cellAnchor 把一个脚底格子换算成对应的角色锚点坐标。
+// 落点取在逻辑格菱形的中心（瓦片原点正下方 40px），避免站在格角时脚底采样点蹭到相邻障碍格。
 func cellAnchor(cx, cy int) (float64, float64) {
 	wx, wy := tools.TileToWorld(cx, cy)
-	return wx - footOffsetX, wy - footOffsetY
+	return wx - footOffsetX, wy + 40 - footOffsetY
 }
 
 // setDestination 为点选移动规划路径（A*）。

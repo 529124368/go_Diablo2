@@ -106,9 +106,8 @@ func TestCombatSimulation(t *testing.T) {
 		t.Fatal("no alive imp to attack")
 	}
 	tm := m.MonsterAI[ti]
-	// 站到目标脚下 30px 处，瞄准目标
-	apx := tm.FootX() + 30 + 110
-	apy := tm.FootY() - 70
+	// 站到目标脚下 30px 处，瞄准目标（玩家脚底 = 锚点 + (-3, 30)）
+	apx, apy := tm.FootX()+30+3, tm.FootY()-30
 	beforeDrops := m.GroundItemCount()
 	swings := 0
 	for swings < 30 && !tm.IsDead() {
@@ -134,8 +133,7 @@ func TestCombatSimulation(t *testing.T) {
 	if ti2 >= 0 {
 		tm2 := m.MonsterAI[ti2]
 		// 站在目标 30px 处，但瞄准相反方向
-		ax := tm2.FootX() + 30 + 110
-		ay := tm2.FootY() - 70
+		ax, ay := tm2.FootX()+30+3, tm2.FootY()-30
 		hp0 := tm2.HP
 		m.PlayerAttack(ax, ay, tm2.FootX()+500, tm2.FootY(), false)
 		if tm2.HP != hp0 {
@@ -164,9 +162,39 @@ func TestCombatSimulation(t *testing.T) {
 	if far != nil && !far.IsDead() {
 		hp := far.HP
 		m.PlayerAttack(apx, apy, far.FootX(), far.FootY(), false)
-		if math.Hypot(far.FootX()-(apx-110), far.FootY()-(apy+70)) > 108 && far.HP != hp {
+		if math.Hypot(far.FootX()-(apx-3), far.FootY()-(apy+30)) > 120 && far.HP != hp {
 			t.Fatalf("melee hit registered beyond range")
 		}
+	}
+
+	// 6) 点击怪物身体应能选中目标；站在攻击距离内瞄准点击位置应能命中掉血
+	if ti3 := func() int {
+		for i, v := range m.MonsterAI {
+			if v != nil && !v.IsDead() {
+				return i
+			}
+		}
+		return -1
+	}(); ti3 >= 0 {
+		tm3 := m.MonsterAI[ti3]
+		// 点在怪物身体中心（渲染位置约在锚点 (X, Y) 附近）
+		id := m.TargetMonsterAt(tm3.X, tm3.Y)
+		if id != tm3.ID() {
+			t.Fatalf("TargetMonsterAt clicked on imp body should return its id %d, got %d", tm3.ID(), id)
+		}
+		x, y, fx, fy, ok := m.MonsterPos(id)
+		if !ok || x != tm3.X || y != tm3.Y {
+			t.Fatalf("MonsterPos should return the target position, ok=%v", ok)
+		}
+		// 玩家站在怪物左侧 40px（脚底距离），鼠标点在怪物身体上
+		px2, py2 := fx-40+3, fy-30
+		hp0 := tm3.HP
+		m.PlayerAttack(px2, py2, x, y+4, false)
+		if tm3.HP >= hp0 {
+			t.Fatalf("clicking on imp body should deal damage: hp %d -> %d (target foot %.1f,%.1f player foot %.1f,%.1f)",
+				hp0, tm3.HP, fx, fy, px2-3, py2+30)
+		}
+		fmt.Printf("click-aim check ok: hp %d -> %d\n", hp0, tm3.HP)
 	}
 }
 
@@ -220,11 +248,11 @@ func (g *snapshotGame) Draw(screen *ebiten.Image) {
 func TestRenderSnapshot(t *testing.T) {
 	resetCombatStatus()
 	bag := storage.New()
-	m := mapManage.NewE1(&asset, bag, nil)
-	m.LoadMap()
-	m.LoadAnm()
 	font := fonts.NewFont(&asset)
 	font.LoadFont("resource/font/pf_normal.ttf")
+	m := mapManage.NewE1(&asset, bag, font)
+	m.LoadMap()
+	m.LoadAnm()
 	ui := layout.NewUI(&asset, font, m, bag, nil)
 	ui.LoadGameImages()
 	status.Config.CurrentGameScence = tools.GAMESCENESTART
@@ -250,7 +278,7 @@ func TestRenderSnapshot(t *testing.T) {
 	m.MonsterAI[1].X, m.MonsterAI[1].Y = 330, 240
 	// 生成一条飘字
 	m.PlayerAttack(1500, 1500, 1600, 1600, false)
-	m.PlayerAttack(220+110-40, 220-70+40, 220+110, 220-70, false)
+	m.PlayerAttack(220-3-40, 220+30, 220, 220, false)
 
 	g := &snapshotGame{}
 	g.render = func(screen *ebiten.Image) {

@@ -25,6 +25,9 @@ const (
 	playerSpawnX     = 5280.0
 	playerSpawnY     = 1880.0
 	reviveDelayTicks = 180 // 阵亡后 3 秒复活
+
+	// 玩家脚底到怪物脚底的近战出手距离（小于该值自动挥砍）
+	meleeReach = 108.0
 )
 
 type Player struct {
@@ -51,6 +54,10 @@ type Player struct {
 
 	// 战斗：每次挥砍/技能只结算一次伤害
 	swingHit bool
+	// 战斗：右键点中的怪物目标 ID（0 表示无锁定目标）
+	attackTarget int
+	// 战斗：当前正在追击的目标 ID（避免每帧重复寻路）
+	pursueID int
 }
 
 // 创建玩家
@@ -86,7 +93,52 @@ func (p *Player) LoadImages(name, path string, num uint8) {
 // 停止玩家
 func (p *Player) StopMove() {
 	p.clearTarget()
+	p.attackTarget = 0
+	p.pursueID = 0
 	p.FlagCanAction = false
+}
+
+// aimWorld 返回鼠标指针对应的世界坐标（用于瞄准 / 选择怪物）。
+func (p *Player) aimWorld() (float64, float64) {
+	return p.X + float64(p.MouseX) - float64(status.Config.PLAYERCENTERX),
+		p.Y + float64(p.MouseY) - float64(status.Config.PLAYERCENTERY)
+}
+
+// beginAttack 进入普通攻击状态（同一套挥砍动画只结算一次伤害）。
+func (p *Player) beginAttack(dir uint8) {
+	if p.State != tools.ATTACK {
+		p.Counts = 0
+		p.swingHit = false
+	}
+	p.State = tools.ATTACK
+	p.Direction = dir
+	p.OldDirection = dir
+}
+
+// updateTargetCombat 锁定怪物后的自动战斗：距离够就自动出招，不够就自动寻路追击。
+// targetX,targetY 为怪物锚点，footX,footY 为怪物脚底世界坐标。
+func (p *Player) updateTargetCombat(targetX, targetY, footX, footY float64) {
+	myFootX := p.X + footOffsetX
+	myFootY := p.Y + footOffsetY
+	dist := math.Hypot(footX-myFootX, footY-myFootY)
+
+	// 朝向怪物（16 向）
+	dirTo := tools.Dir16FromVector(targetX-p.X, targetY-p.Y)
+	if dist <= meleeReach {
+		// 进入攻击距离：停下并自动挥砍（每次动画结束后会自动再次进入攻击，直到怪物死亡）
+		p.clearTarget()
+		p.beginAttack(dirTo)
+		return
+	}
+	// 正在出招时先播完动画，再继续追击
+	if p.State == tools.ATTACK || p.State == tools.SkILL {
+		return
+	}
+	// 追不上或目标换了：重新规划寻路到怪物脚下
+	if p.pursueID != p.attackTarget || !p.hasTarget {
+		p.pursueID = p.attackTarget
+		p.setDestination(targetX, targetY, false)
+	}
 }
 
 // 角色控制（每固定帧由引擎 Update 调用）
@@ -123,6 +175,8 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 			tx := p.X + float64(nextX) - float64(status.Config.PLAYERCENTERX)
 			ty := p.Y + float64(nextY) - float64(status.Config.PLAYERCENTERY)
 			if tx != p.X || ty != p.Y {
+				p.attackTarget = 0
+				p.pursueID = 0
 				p.setDirectTarget(tx, ty)
 			}
 		}
@@ -134,6 +188,9 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 				wx := p.X + float64(p.MouseX) - float64(status.Config.PLAYERCENTERX)
 				wy := p.Y + float64(p.MouseY) - float64(status.Config.PLAYERCENTERY)
 				if !p.hasTarget || p.directMode || math.Abs(wx-p.destX) > 3 || math.Abs(wy-p.destY) > 3 {
+					// 主动点地面移动时取消自动战斗锁定
+					p.attackTarget = 0
+					p.pursueID = 0
 					p.setDestination(wx, wy, false)
 				}
 			}
@@ -141,25 +198,44 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 		p.lastMouseX, p.lastMouseY = p.MouseX, p.MouseY
 	}
 
-	// 右键普通攻击：出招立即中断移动，响应更跟手
+	// 右键普通攻击：点中怪物则锁定目标（自动接近并连续攻击），点空地则朝鼠标方向挥砍
 	if controller.MouseRightPress() && !status.Config.IsTakeItem && !status.Config.ClickHandled && !uiOver {
-		p.StopMove()
-		if p.State != tools.ATTACK {
-			p.Counts = 0
-			p.swingHit = false
-		}
-		p.State = tools.ATTACK
-		p.Direction = dir
-		p.OldDirection = dir
-		if status.Config.IsNetPlay && p.WsCon != nil && *count%2 == 0 {
-			ps := &pb.Player{
-				Name:  p.PlayerName,
-				X:     p.X,
-				Y:     p.Y,
-				Dir:   uint32(p.Direction),
-				State: "act",
+		if controller.MouseOnceRightPress() && p.map_c != nil {
+			ax, ay := p.aimWorld()
+			if tid := p.map_c.TargetMonsterAt(ax, ay); tid != 0 {
+				// 右键点中怪物：锁定目标，下一帧开始自动追击/出招
+				p.attackTarget = tid
+				p.pursueID = 0
+			} else {
+				// 右键点空地：取消锁定
+				p.attackTarget = 0
+				p.pursueID = 0
 			}
-			p.WsCon.SendMessage(true, "@@Attack", "", "", ps)
+		}
+		if p.attackTarget == 0 {
+			p.clearTarget()
+			wasAttack := p.State == tools.ATTACK
+			p.beginAttack(dir)
+			if !wasAttack && status.Config.IsNetPlay && p.WsCon != nil && *count%2 == 0 {
+				ps := &pb.Player{
+					Name:  p.PlayerName,
+					X:     p.X,
+					Y:     p.Y,
+					Dir:   uint32(p.Direction),
+					State: "act",
+				}
+				p.WsCon.SendMessage(true, "@@Attack", "", "", ps)
+			}
+		}
+	}
+	// 锁定目标后的自动战斗（追击 → 进入距离自动挥砍，直到目标死亡/新指令）
+	if p.attackTarget != 0 && p.map_c != nil {
+		if tx, ty, fx, fy, ok := p.map_c.MonsterPos(p.attackTarget); ok {
+			p.updateTargetCombat(tx, ty, fx, fy)
+		} else {
+			// 目标已死亡或不存在：解除锁定
+			p.attackTarget = 0
+			p.pursueID = 0
 		}
 	}
 	// 技能：进入技能状态时只播放一次音效
@@ -196,10 +272,15 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 }
 
 // attackSettle 把本次挥砍/技能的伤害结算交给地图上的怪物管理。
-// 普通攻击以鼠标世界坐标作为瞄准方向（正面扇形），技能为环绕自身的范围攻击。
+// 普通攻击：锁定目标时直接朝目标脚底方向结算（确保点中怪物就能砍中）；
+// 未锁定目标时以鼠标世界坐标作为瞄准方向（正面扇形）；技能为环绕自身的范围攻击。
 func (p *Player) attackSettle(skill bool) {
-	aimX := p.X + float64(p.MouseX) - float64(status.Config.PLAYERCENTERX)
-	aimY := p.Y + float64(p.MouseY) - float64(status.Config.PLAYERCENTERY)
+	aimX, aimY := p.aimWorld()
+	if p.attackTarget != 0 && p.map_c != nil {
+		if _, _, fx, fy, ok := p.map_c.MonsterPos(p.attackTarget); ok {
+			aimX, aimY = fx, fy
+		}
+	}
 	p.map_c.PlayerAttack(p.X, p.Y, aimX, aimY, skill)
 }
 

@@ -33,9 +33,7 @@ var (
 	opMouse                    *ebiten.DrawImageOptions
 	whitePixel                 *ebiten.Image //1x1 白色像素，用于复用绘制半透明矩形（高亮/提示框背景）
 	rectOp                     ebiten.DrawImageOptions
-	HPImage                    *ebiten.Image            = nil //血条备份
-	HPop                       *ebiten.DrawImageOptions       //血条备份
-	DeletedHPSum, DeletedMPSum int                      = 0, 0
+	DeletedMPSum               int                      = 0
 	MPImage                    *ebiten.Image            = nil //蓝条备份
 	MPop                       *ebiten.DrawImageOptions       //蓝条备份
 )
@@ -176,15 +174,19 @@ func (u *UI) GetImagesSize(types uint8, name string) (int, int, error) {
 	return 0, 0, errors.New("has error")
 }
 
-// 减血
+// 减血：直接扣玩家生命值，与战斗扣血共用同一份状态，左侧血瓶会实时同步显示。
 func (u *UI) DeleHP(num int) {
-	//u.Compents[1] hard code
-	if DeletedHPSum < 95 {
-		DeletedHPSum += num
-		img, _, _ := u.GetAnimator(tools.PlistN, u.Compents[1].imagesName)
-		HPImage = img.SubImage(image.Rectangle{image.Point{176, 1033 + DeletedHPSum}, image.Point{256, 1113}}).(*ebiten.Image)
-		HPop = new(ebiten.DrawImageOptions)
-		HPop.GeoM.Translate(28, float64(387+DeletedHPSum))
+	if num <= 0 || status.Config.PlayerDead {
+		return
+	}
+	status.Config.PlayerHP -= num
+	if status.Config.PlayerHP < 0 {
+		status.Config.PlayerHP = 0
+	}
+	status.Config.PlayerHurtFlash = 10
+	if status.Config.PlayerHP == 0 {
+		status.Config.PlayerDead = true
+		status.Config.ReviveTicks = 180
 	}
 }
 
@@ -292,13 +294,66 @@ func (u *UI) ClearSlice(cap int) {
 	status.Config.IsTakeItem = false
 }
 
+// drawHPGlobe 根据玩家当前生命值绘制左侧血瓶：
+// 损失的部分用暗色球体打底，剩余生命按比例从球底向上填充；战斗掉血、主动减血、复活满血都会实时同步。
+func (u *UI) drawHPGlobe(screen *ebiten.Image, sp *Sprite) {
+	if sp == nil {
+		return
+	}
+	img, _, _ := u.GetAnimator(tools.PlistN, sp.imagesName)
+	if img == nil {
+		return
+	}
+	b := img.Bounds()
+	fh := float64(b.Dy())
+	if fh <= 0 {
+		return
+	}
+	// 空瓶底图：把整颗血球压暗表示已损失的生命
+	emptyOp := *sp.op
+	emptyOp.ColorM.Scale(0.18, 0.08, 0.08, 1)
+	screen.DrawImage(img, &emptyOp)
+
+	ratio := 0.0
+	if status.Config.PlayerMaxHP > 0 {
+		ratio = float64(status.Config.PlayerHP) / float64(status.Config.PlayerMaxHP)
+	}
+	if ratio <= 0 {
+		return
+	}
+	if ratio > 1 {
+		ratio = 1
+	}
+	fill := int(fh*ratio + 0.5)
+	if fill <= 0 {
+		return
+	}
+	if fill >= int(fh) {
+		op := *sp.op
+		if status.Config.PlayerHurtFlash > 0 {
+			op.ColorM.Scale(1.3, 1.15, 1.15, 1)
+		}
+		screen.DrawImage(img, &op)
+		return
+	}
+	// 只画底部 fill 像素高度的那段血球，并移动到球体底部对齐，形成“液面下降”的效果
+	sub := img.SubImage(image.Rect(b.Min.X, b.Max.Y-fill, b.Max.X, b.Max.Y)).(*ebiten.Image)
+	op := *sp.op
+	op.GeoM.Translate(0, fh-float64(fill))
+	if status.Config.PlayerHurtFlash > 0 {
+		op.ColorM.Scale(1.35, 1.2, 1.2, 1)
+	}
+	screen.DrawImage(sub, &op)
+}
+
 // 渲染UI
 func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 	//渲染UI
 	for k, v := range u.Compents {
 		if v.layer == 0 && v.isDisplay {
-			if k == 1 && HPImage != nil {
-				screen.DrawImage(HPImage, HPop)
+			if k == 1 {
+				// 左侧血瓶：按当前生命值实时裁剪显示
+				u.drawHPGlobe(screen, v)
 			} else {
 				img, _, _ := u.GetAnimator(tools.PlistN, v.imagesName)
 				if img != nil {
