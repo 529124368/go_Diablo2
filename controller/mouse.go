@@ -24,3 +24,8 @@ func MouseleftPress() bool {
 func MousePressF1() bool {
 	return ebiten.IsKeyPressed(ebiten.KeyF1)
 }
+
+// PressF1Once 返回 F1 是否在本帧刚被按下（用于单次施法）。
+func PressF1Once() bool {
+	return inpututil.IsKeyJustPressed(ebiten.KeyF1)
+}

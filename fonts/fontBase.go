@@ -16,7 +16,7 @@ type FontBase struct {
 	DPI    float64
 	tt     *truetype.Font
 	asset  *embed.FS
-	f_face [3]font.Face
+	f_face [5]font.Face
 }
 
 func NewFont(ass *embed.FS) *FontBase {
@@ -60,6 +60,20 @@ func (f *FontBase) LoadFont(path string) {
 		Hinting: font.HintingFull,
 	})
 	f.f_face[2] = face
+	//type 3：大号字，用于技能图标单字与醒目标题
+	face = truetype.NewFace(f.tt, &truetype.Options{
+		Size:    16,
+		DPI:     140,
+		Hinting: font.HintingFull,
+	})
+	f.f_face[3] = face
+	//type 4：中号字，用于底部 30px 技能按钮上的技能单字
+	face = truetype.NewFace(f.tt, &truetype.Options{
+		Size:    10.5,
+		DPI:     140,
+		Hinting: font.HintingFull,
+	})
+	f.f_face[4] = face
 }
 
 func (f *FontBase) Render(screen *ebiten.Image, i uint8, x, y int, cont string, size, dpi float64, f_color color.Color) {

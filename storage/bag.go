@@ -48,7 +48,7 @@ func (b *Bag) seed() {
 		row, col int
 	}{
 		{"dun-2", 0, 0},
-		{"book", 0, 2},
+		{"book-lightning", 0, 2},
 		{"MP0", 0, 3},
 		{"MP0", 0, 4},
 		{"box", 1, 3},

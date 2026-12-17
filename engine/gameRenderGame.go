@@ -176,6 +176,8 @@ func (g *Game) ChangeScenceGameDraw(screen *ebiten.Image) {
 			}
 		}
 	}
+	//Draw skill effects (plasma / lightning / shield ...) under drops & floating texts
+	g.mapManage.RenderEffects(screen, status.Config.CamerOffsetX, status.Config.CamerOffsetY)
 	//Draw drop items
 	g.mapManage.RenderDropItems(screen, status.Config.CamerOffsetX, status.Config.CamerOffsetY, g.player.X, g.player.Y, mouseX, mouseY)
 	//Draw UI

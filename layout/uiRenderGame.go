@@ -76,19 +76,21 @@ func (u *UI) LoadGameImages() {
 	_, Y, _ = u.GetImagesSize(tools.PlistN, name)
 	u.AddComponent(QuickCreate(684, 480-float64(Y+13), name, plist_sheet, 1, nil), tools.ISNORCOM)
 
+	// 底部左侧按钮：普通攻击（右键点怪），图标由 drawSkillButtons 叠加绘制
 	name = "skill_btn"
 	u.AddComponent(QuickCreate(204, 441, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
 		if isClick.CompareAndSwap(false, true) {
-			//减血
-			u.DeleHP(10)
 			u.pressButton(i.(*Sprite), "skill_btn_down", func() { isClick.Store(false) })
+			if u.mapManage != nil {
+				u.mapManage.ShowToast("右键点击怪物：普通攻击；左键/F1：释放魔法技能")
+			}
 		}
 	}, true), tools.ISNORCOM)
+	// 底部右侧按钮：当前魔法技能图标，点击展开/收起技能选择面板
 	u.AddComponent(QuickCreate(562, 441, name, plist_sheet, 0, func(i interfaces.SpriteInterface) {
 		if isClick.CompareAndSwap(false, true) {
-			//减蓝
-			u.DeleMP(10)
 			u.pressButton(i.(*Sprite), "skill_btn_down", func() { isClick.Store(false) })
+			u.ToggleSkillPanel()
 		}
 	}, true), tools.ISNORCOM)
 

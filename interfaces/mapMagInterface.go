@@ -25,4 +25,10 @@ type MapInterface interface {
 	TargetMonsterAt(wx, wy float64) int
 	// MonsterPos 返回指定怪物当前的锚点 (x,y) 与脚底 (footX,footY) 世界坐标；怪物不存在或已死亡时 ok=false
 	MonsterPos(id int) (x, y, footX, footY float64, ok bool)
+	// CastSkill 在玩家锚点 (px,py) 处释放技能，瞄准/落点世界坐标 (aimX,aimY)，targetID 为锁定怪物 ID（可为 0）
+	CastSkill(skillID string, px, py, aimX, aimY float64, targetID int)
+	// ShowToast 在屏幕顶部显示一条短提示（如“法力不足”“学会了新技能”）
+	ShowToast(msg string)
+	// RenderEffects 绘制技能特效（等离子、雷电、火球、护盾、陨石等），offsetX/Y 为相机偏移
+	RenderEffects(screen *ebiten.Image, offsetX, offsetY float64)
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"game/engine/ws/pb"
+	"game/skills"
 	"game/status"
 	"image"
 	_ "image/png"
@@ -274,6 +275,12 @@ func ItemDisplayName(name string) string {
 	case "ring":
 		return "戒指"
 	case "book":
+		// 技能书按后缀显示对应技能名，例如 book-fireball -> 技能书·火球术
+		if name != "book" {
+			if sk := skills.Get(skills.IDFromBook(name)); sk != nil {
+				return "技能书·" + sk.Name
+			}
+		}
 		return "技能书"
 	case "box":
 		return "宝箱"

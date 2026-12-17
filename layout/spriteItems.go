@@ -30,7 +30,7 @@ func NewItemSprite(item *storage.Item, sheet *texturepacker.SpriteSheet, x, y fl
 	s := newSpriteItems()
 	s.itemID = item.ID
 	s.SetPosition(x, y)
-	if sp, ok := sheet.Sprites[item.Name+".png"]; ok && sp != nil {
+	if sp := findSheetSprite(sheet, item.Name); sp != nil {
 		s.size.width = sp.SourceSize.X
 		s.size.height = sp.SourceSize.Y
 	}

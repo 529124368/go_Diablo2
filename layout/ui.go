@@ -8,6 +8,7 @@ import (
 	"game/fonts"
 	"game/interfaces"
 	joystick "game/layout/joyStick"
+	"game/skills"
 	"game/status"
 	"game/storage"
 	"game/tools"
@@ -33,9 +34,6 @@ var (
 	opMouse                    *ebiten.DrawImageOptions
 	whitePixel                 *ebiten.Image //1x1 白色像素，用于复用绘制半透明矩形（高亮/提示框背景）
 	rectOp                     ebiten.DrawImageOptions
-	DeletedMPSum               int                      = 0
-	MPImage                    *ebiten.Image            = nil //蓝条备份
-	MPop                       *ebiten.DrawImageOptions       //蓝条备份
 )
 
 const (
@@ -91,16 +89,21 @@ type UI struct {
 	pressAnims []pressAnim // 按钮按下动画队列（在主线程推进，避免协程读写 UI 状态）
 
 	lastHpClickTick int    // 上一次点击血瓶的 tick（用于双击判定）
-	hpHealText      string // 血瓶回血的浮动提示文字
+	hpHealText      string // 飘字提示文字（回血/回蓝/学习技能）
 	hpHealUntil     int    // 浮动提示消失的 tick
-	hpHealX         int    // 回血飘字的中心 X（0 表示画在血瓶上方）
-	hpHealY         int    // 回血飘字的基准 Y
+	hpHealX         int    // 飘字的中心 X（0 表示画在血瓶上方）
+	hpHealY         int    // 飘字的基准 Y
+	hpHealColored   bool
+	hpHealColor     color.RGBA
 
-	lastPotionTick  int // 上一次拿起背包血瓶的 tick（双击饮用的第一次点击）
-	lastPotionX     int // 上一次拿起血瓶时鼠标 X
-	lastPotionY     int // 上一次拿起血瓶时鼠标 Y
-	lastPotionID    int // 上一次拿起的血瓶物品 ID
-	potionHintUntil int // 背包血瓶“双击饮用”提示/说明用
+	// 双击使用物品（药水/技能书）的第一次点击记录
+	lastUseTick int
+	lastUseX    int
+	lastUseY    int
+
+	// 技能选择面板
+	skillPanelOpen bool
+	skillHover     int
 }
 
 const (
@@ -214,15 +217,14 @@ func (u *UI) DeleHP(num int) {
 	}
 }
 
-// 减蓝
+// 减蓝：与技能消耗共用同一份法力状态，右侧蓝瓶会实时同步显示。
 func (u *UI) DeleMP(num int) {
-	//u.Compents[1] hard code
-	if DeletedMPSum < 95 {
-		DeletedMPSum += num
-		img, _, _ := u.GetAnimator(tools.PlistN, u.Compents[9].imagesName)
-		MPImage = img.SubImage(image.Rectangle{image.Point{165, 1115 + DeletedMPSum}, image.Point{245, 1195}}).(*ebiten.Image)
-		MPop = new(ebiten.DrawImageOptions)
-		MPop.GeoM.Translate(684, float64(387+DeletedMPSum))
+	if num <= 0 {
+		return
+	}
+	status.Config.PlayerMP -= num
+	if status.Config.PlayerMP < 0 {
+		status.Config.PlayerMP = 0
 	}
 }
 
@@ -238,8 +240,8 @@ func (u *UI) GetAnimator(flg uint8, name string) (*ebiten.Image, int, int) {
 	if sheet == nil || png == nil {
 		return nil, 0, 0
 	}
-	sp, ok := sheet.Sprites[name+".png"]
-	if !ok || sp == nil {
+	sp := findSheetSprite(sheet, name)
+	if sp == nil {
 		return nil, 0, 0
 	}
 	return png.SubImage(sp.Frame).(*ebiten.Image), sp.SpriteSourceSize.Min.X, sp.SpriteSourceSize.Min.Y
@@ -319,8 +321,10 @@ func (u *UI) ClearSlice(cap int) {
 	u.hpHealText = ""
 	u.hpHealUntil = 0
 	u.hpHealX, u.hpHealY = 0, 0
-	u.lastPotionTick = 0
-	u.lastPotionID = 0
+	u.hpHealColored = false
+	u.lastUseTick = 0
+	u.skillPanelOpen = false
+	u.skillHover = -1
 	status.Config.IsTakeItem = false
 }
 
@@ -383,6 +387,12 @@ func (u *UI) showHealText(text string, tx, ty, ttl int) {
 		tx, ty = int(gx+gw/2), int(gy-8)
 	}
 	u.hpHealX, u.hpHealY = tx, ty
+	u.hpHealColored = true
+	if text == "生命已满" {
+		u.hpHealColor = color.RGBA{R: 230, G: 226, B: 190, A: 255}
+	} else {
+		u.hpHealColor = color.RGBA{R: 128, G: 255, B: 138, A: 255}
+	}
 }
 
 // healFromHPGlobe 双击左侧血瓶：按最大生命的小比例回血。
@@ -416,6 +426,9 @@ func (u *UI) drawHPGlobeHint(screen *ebiten.Image) {
 		col := color.RGBA{R: 128, G: 255, B: 138, A: 255}
 		if u.hpHealText == "生命已满" {
 			col = color.RGBA{R: 230, G: 226, B: 190, A: 255}
+		}
+		if u.hpHealColored {
+			col = u.hpHealColor
 		}
 		tx, ty := u.hpHealX, u.hpHealY
 		if tx == 0 && ty == 0 {
@@ -507,8 +520,9 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 	//渲染层级为1的UI
 	for k, v := range u.Compents {
 		if v.layer == 1 && v.isDisplay {
-			if k == 9 && MPImage != nil {
-				screen.DrawImage(MPImage, MPop)
+			if k == 9 {
+				// 右侧蓝瓶：按当前法力值实时裁剪显示
+				u.drawMPGlobe(screen, v)
 			} else {
 				img, _, _ := u.GetAnimator(tools.PlistN, v.imagesName)
 				if img != nil {
@@ -549,6 +563,8 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 	if status.Config.CurrentGameScence == tools.GAMESCENESTART {
 		u.drawPlayerHUD(screen)
 		u.drawHPGlobeHint(screen)
+		// 技能按钮图标、技能选择面板、法力数值与操作提示
+		u.drawSkillUI(screen, mouseX, mouseY)
 	}
 
 	//显示技能Icon
@@ -673,14 +689,32 @@ func (u *UI) drawTooltip(screen *ebiten.Image, it *storage.Item, mx, my int) {
 	title := tools.ItemDisplayName(it.Name)
 	info := fmt.Sprintf("占用 %d x %d 格", it.W, it.H)
 	hint := "左键：拿起"
+	extra := ""
 	if it.Equipped {
 		hint = "左键：拿起  右键：脱下"
 	} else if isHPPotion(it.Name) {
 		hint = "左键：拿起  双击：饮用回血"
+	} else if isMPPotion(it.Name) {
+		hint = "左键：拿起  双击：饮用回蓝"
+	} else if skills.IsBook(it.Name) {
+		if sk := skills.Get(skills.IDFromBook(it.Name)); sk != nil {
+			if skills.Player.Has(sk.ID) {
+				hint = "已学会「" + sk.Name + "」"
+			} else {
+				hint = "左键：拿起  双击：学习「" + sk.Name + "」"
+			}
+			extra = sk.Desc
+		} else {
+			hint = "左键：拿起"
+		}
 	} else if len(storage.PreferredEquipSlots(it.Name)) > 0 {
 		hint = "左键：拿起  右键：装备"
 	}
-	lines := []string{title, info, hint}
+	lines := []string{title, info}
+	if extra != "" {
+		lines = append(lines, extra)
+	}
+	lines = append(lines, hint)
 	lineH := 14
 	padX, padY := 7, 5
 	maxW := 0
@@ -711,7 +745,18 @@ func (u *UI) drawTooltip(screen *ebiten.Image, it *storage.Item, mx, my int) {
 	titleColor := color.RGBA{R: 255, G: 232, B: 168, A: 255}
 	infoColor := color.RGBA{R: 232, G: 232, B: 232, A: 255}
 	hintColor := color.RGBA{R: 168, G: 168, B: 168, A: 255}
-	colors := []color.RGBA{titleColor, infoColor, hintColor}
+	colors := make([]color.RGBA, len(lines))
+	for i := range colors {
+		switch {
+		case i == 0:
+			colors[i] = titleColor
+		case i == len(colors)-1:
+			colors[i] = hintColor
+		default:
+			colors[i] = infoColor
+		}
+	}
+	_ = hintColor
 	for i, s := range lines {
 		u.fCont.Render(screen, 1, int(x)+padX, int(y)+padY+12+i*lineH, s, 7.2, 150, colors[i])
 	}
@@ -741,8 +786,35 @@ func (u *UI) EventLoop(mouseX, mouseY int) {
 		u.pressAnims = dst
 	}
 	u.updateHover(mouseX, mouseY)
+	if u.skillPanelOpen {
+		if idx, ok := u.skillTileAt(mouseX, mouseY); ok {
+			u.skillHover = idx
+		} else {
+			u.skillHover = -1
+		}
+	} else {
+		u.skillHover = -1
+	}
 
 	if controller.MouseOnceLeftPress() {
+		// 技能选择面板打开时优先处理面板点击
+		if u.skillPanelOpen {
+			status.Config.ClickHandled = true
+			if idx, ok := u.skillTileAt(mouseX, mouseY); ok {
+				sk := &skills.List[idx]
+				if skills.Player.Has(sk.ID) {
+					skills.Player.Select(sk.ID)
+					if u.mapManage != nil {
+						u.mapManage.ShowToast("已选择技能：" + sk.Name)
+					}
+				} else if u.mapManage != nil {
+					u.mapManage.ShowToast("尚未学习「" + sk.Name + "」：击杀小鬼有几率掉落技能书")
+				}
+			}
+			u.skillPanelOpen = false
+			u.skillHover = -1
+			return
+		}
 		// 左键双击左侧血瓶回血（消耗本次点击，不触发走位）
 		if !status.Config.IsTakeItem && u.pointOverHPGlobe(mouseX, mouseY) {
 			status.Config.ClickHandled = true
@@ -751,13 +823,22 @@ func (u *UI) EventLoop(mouseX, mouseY int) {
 		}
 		if status.Config.IsTakeItem && u.heldName != "" {
 			status.Config.ClickHandled = true
-			// 0) 双击背包里的红色血瓶：拿起后原地再点一次即饮用回血
-			if isHPPotion(u.heldName) && u.lastPotionTick > 0 &&
-				u.tick-u.lastPotionTick <= hpGlobeDoubleClickTicks &&
-				absInt(mouseX-u.lastPotionX) <= hpPotionDoubleClickDist &&
-				absInt(mouseY-u.lastPotionY) <= hpPotionDoubleClickDist {
-				u.lastPotionTick = -hpGlobeDoubleClickTicks
-				if u.consumeHPPotion(mouseX, mouseY) {
+			// 0) 双击背包里的红/蓝药水或技能书：拿起后原地再点一次即使用
+			if isUsableItem(u.heldName) && u.lastUseTick > 0 &&
+				u.tick-u.lastUseTick <= hpGlobeDoubleClickTicks &&
+				absInt(mouseX-u.lastUseX) <= hpPotionDoubleClickDist &&
+				absInt(mouseY-u.lastUseY) <= hpPotionDoubleClickDist {
+				u.lastUseTick = -hpGlobeDoubleClickTicks
+				consumed := false
+				switch {
+				case isHPPotion(u.heldName):
+					consumed = u.consumeHPPotion(mouseX, mouseY)
+				case isMPPotion(u.heldName):
+					consumed = u.consumeMPPotion(mouseX, mouseY)
+				case skills.IsBook(u.heldName):
+					consumed = u.learnSkillBook(u.heldName, mouseX, mouseY)
+				}
+				if consumed {
 					// 拿起时物品已从背包移除，这里清掉手持状态即可完成消耗
 					u.clearHeld()
 					u.updateHover(mouseX, mouseY)
@@ -815,11 +896,10 @@ func (u *UI) EventLoop(mouseX, mouseY int) {
 		if status.Config.OpenBag {
 			if it := u.itemAtPoint(mouseX, mouseY); it != nil {
 				u.pickupItem(it)
-				if isHPPotion(it.Name) {
-					// 记录第一次点击的位置与时间，供第二次点击判定“双击饮用”
-					u.lastPotionTick = u.tick
-					u.lastPotionX, u.lastPotionY = mouseX, mouseY
-					u.lastPotionID = it.ID
+				if isUsableItem(it.Name) {
+					// 记录第一次点击的位置与时间，供第二次点击判定“双击使用”
+					u.lastUseTick = u.tick
+					u.lastUseX, u.lastUseY = mouseX, mouseY
 				}
 				status.Config.ClickHandled = true
 				u.updateHover(mouseX, mouseY)
@@ -828,6 +908,13 @@ func (u *UI) EventLoop(mouseX, mouseY int) {
 		}
 	}
 
+	// 技能面板打开时右键关闭
+	if controller.MouseOnceRightPress() && u.skillPanelOpen {
+		u.skillPanelOpen = false
+		u.skillHover = -1
+		status.Config.ClickHandled = true
+		return
+	}
 	// 右键快捷装备/脱下
 	if controller.MouseOnceRightPress() && status.Config.OpenBag && !status.Config.IsTakeItem {
 		if it := u.itemAtPoint(mouseX, mouseY); it != nil {
@@ -864,10 +951,8 @@ func (u *UI) AddItemToBagByHand(row, col int, itemName string, id int) {
 }
 
 func (u *UI) itemSourceSize(name string) (int, int) {
-	if plist_R_sheet != nil {
-		if sp, ok := plist_R_sheet.Sprites[name+".png"]; ok && sp != nil {
-			return sp.SourceSize.X, sp.SourceSize.Y
-		}
+	if sp := findSheetSprite(plist_R_sheet, name); sp != nil {
+		return sp.SourceSize.X, sp.SourceSize.Y
 	}
 	w, h := tools.GetItemsCellSize(name)
 	return w * 28, h * 28
@@ -1062,12 +1147,23 @@ func (u *UI) quickUnequip(it *storage.Item) {
 	u.addItemSprite(moved)
 }
 
+// ToggleSkillPanel 展开/收起技能选择面板（点击右下技能图标或调用此方法）。
+func (u *UI) ToggleSkillPanel() {
+	u.skillPanelOpen = !u.skillPanelOpen
+	if !u.skillPanelOpen {
+		u.skillHover = -1
+	}
+}
+
 // IsPointerOverUI 判断鼠标是否位于可交互 UI 控件/背包面板上。
 func (u *UI) IsPointerOverUI(x, y int) bool {
 	if u.pointOverButton(x, y) {
 		return true
 	}
 	if status.Config.CurrentGameScence == tools.GAMESCENESTART && u.pointOverHPGlobe(x, y) {
+		return true
+	}
+	if u.skillPanelOpen && u.overSkillPanel(x, y) {
 		return true
 	}
 	if status.Config.OpenBag && (u.overBagPanel(x, y) || u.overEquipPanel(x, y)) {

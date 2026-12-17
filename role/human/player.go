@@ -5,7 +5,6 @@ import (
 	"game/baseClass"
 	"game/controller"
 	"game/engine/ws"
-	"game/engine/ws/pb"
 	"game/interfaces"
 	"game/layout"
 	"game/status"
@@ -58,6 +57,9 @@ type Player struct {
 	attackTarget int
 	// 战斗：当前正在追击的目标 ID（避免每帧重复寻路）
 	pursueID int
+	// 技能：等待接近目标后自动释放的单体技能
+	pendingCastSkill  string
+	pendingCastTarget int
 }
 
 // 创建玩家
@@ -95,6 +97,8 @@ func (p *Player) StopMove() {
 	p.clearTarget()
 	p.attackTarget = 0
 	p.pursueID = 0
+	p.pendingCastSkill = ""
+	p.pendingCastTarget = 0
 	p.FlagCanAction = false
 }
 
@@ -142,6 +146,8 @@ func (p *Player) updateTargetCombat(targetX, targetY, footX, footY float64) {
 }
 
 // 角色控制（每固定帧由引擎 Update 调用）
+// 操作方式：右键点击怪物=普通攻击（自动追击连续挥砍），右键点地面=移动；
+// 左键（或 F1）=释放当前选中的魔法技能（消耗法力）。
 func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 	if status.Config.PlayerHurtFlash > 0 {
 		status.Config.PlayerHurtFlash--
@@ -167,7 +173,7 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 
 	uiOver := p.uiContr != nil && p.uiContr.IsPointerOverUI(p.MouseX, p.MouseY)
 
-	// 移动输入：拿起物品或本帧点击被 UI/拾取消耗时不响应移动
+	// 移动输入：拿起物品或本帧点击被 UI/拾取消耗时不响应
 	if status.Config.IsTakeItem {
 		p.StopMove()
 	} else if status.Config.IsMobile {
@@ -177,58 +183,57 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 			if tx != p.X || ty != p.Y {
 				p.attackTarget = 0
 				p.pursueID = 0
+				p.cancelPendingCast()
 				p.setDirectTarget(tx, ty)
 			}
 		}
-	} else {
-		if controller.MouseleftPress() && !status.Config.ClickHandled && !uiOver {
-			// 按下左键时设定目标；按住拖动鼠标时才更新目标，鼠标静止则保持原点选目标走到位
-			mouseMoved := p.MouseX != p.lastMouseX || p.MouseY != p.lastMouseY
-			if controller.MouseOnceLeftPress() || mouseMoved {
-				wx := p.X + float64(p.MouseX) - float64(status.Config.PLAYERCENTERX)
-				wy := p.Y + float64(p.MouseY) - float64(status.Config.PLAYERCENTERY)
-				if !p.hasTarget || p.directMode || math.Abs(wx-p.destX) > 3 || math.Abs(wy-p.destY) > 3 {
-					// 主动点地面移动时取消自动战斗锁定
-					p.attackTarget = 0
-					p.pursueID = 0
-					p.setDestination(wx, wy, false)
-				}
-			}
-		}
-		p.lastMouseX, p.lastMouseY = p.MouseX, p.MouseY
 	}
 
-	// 右键普通攻击：点中怪物则锁定目标（自动接近并连续攻击），点空地则朝鼠标方向挥砍
+	// 待施放技能：自动接近目标，进入射程后自动释放
+	if !status.Config.IsTakeItem && !status.Config.IsMobile && p.pendingCastSkill != "" {
+		p.updatePendingCast()
+	}
+
+	// 右键：点怪物普通攻击；点地面移动（按住拖动可持续改变目的地）
 	if controller.MouseRightPress() && !status.Config.IsTakeItem && !status.Config.ClickHandled && !uiOver {
 		if controller.MouseOnceRightPress() && p.map_c != nil {
 			ax, ay := p.aimWorld()
+			p.cancelPendingCast()
 			if tid := p.map_c.TargetMonsterAt(ax, ay); tid != 0 {
-				// 右键点中怪物：锁定目标，下一帧开始自动追击/出招
+				// 右键点中怪物：锁定目标，自动追击并连续挥砍
 				p.attackTarget = tid
 				p.pursueID = 0
+				p.breakSkillAnim()
 			} else {
-				// 右键点空地：取消锁定
+				// 右键点空地：取消锁定并走向该点
 				p.attackTarget = 0
 				p.pursueID = 0
+				p.clearTarget()
+				p.breakSkillAnim()
+				p.setDestination(ax, ay, false)
 			}
-		}
-		if p.attackTarget == 0 {
-			p.clearTarget()
-			wasAttack := p.State == tools.ATTACK
-			p.beginAttack(dir)
-			if !wasAttack && status.Config.IsNetPlay && p.WsCon != nil && *count%2 == 0 {
-				ps := &pb.Player{
-					Name:  p.PlayerName,
-					X:     p.X,
-					Y:     p.Y,
-					Dir:   uint32(p.Direction),
-					State: "act",
+		} else if p.attackTarget == 0 && p.hasTarget {
+			mouseMoved := p.MouseX != p.lastMouseX || p.MouseY != p.lastMouseY
+			if mouseMoved {
+				ax, ay := p.aimWorld()
+				if math.Abs(ax-p.destX) > 3 || math.Abs(ay-p.destY) > 3 {
+					p.setDestination(ax, ay, false)
 				}
-				p.WsCon.SendMessage(true, "@@Attack", "", "", ps)
 			}
 		}
 	}
-	// 锁定目标后的自动战斗（追击 → 进入距离自动挥砍，直到目标死亡/新指令）
+
+	// 左键：释放当前选中的魔法技能
+	if !status.Config.IsMobile && controller.MouseOnceLeftPress() && !status.Config.IsTakeItem && !status.Config.ClickHandled && !uiOver {
+		p.tryCastSelected()
+	}
+	// F1：键盘施放当前魔法技能
+	if !status.Config.IsMobile && controller.PressF1Once() && !status.Config.IsTakeItem && !uiOver {
+		p.tryCastSelected()
+	}
+	p.lastMouseX, p.lastMouseY = p.MouseX, p.MouseY
+
+	// 锁定目标后的普通攻击（追击 → 进入近战距离自动挥砍，直到目标死亡/新指令）
 	if p.attackTarget != 0 && p.map_c != nil {
 		if tx, ty, fx, fy, ok := p.map_c.MonsterPos(p.attackTarget); ok {
 			p.updateTargetCombat(tx, ty, fx, fy)
@@ -238,20 +243,6 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 			p.pursueID = 0
 		}
 	}
-	// 技能：进入技能状态时只播放一次音效
-	if controller.MousePressF1() && !status.Config.IsTakeItem && !uiOver {
-		p.StopMove()
-		if p.State != tools.SkILL {
-			p.Counts = 0
-			p.swingHit = false
-			if p.music != nil {
-				p.music.PlayMusic("File00002184.wav", tools.MUSICWAV)
-			}
-		}
-		p.State = tools.SkILL
-		p.Direction = dir
-		p.OldDirection = dir
-	}
 
 	// 移动与碰撞
 	p.PlayerMove(count)
@@ -259,15 +250,10 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 	p.ChangeFrame()
 	p.PlayerBase.Render()
 
-	// 攻击判定：挥砍到第 3 帧 / 战吼到第 5 帧时结算一次伤害
-	if p.map_c != nil && !p.swingHit {
-		if p.State == tools.ATTACK && p.Counts >= 3 {
-			p.swingHit = true
-			p.attackSettle(false)
-		} else if p.State == tools.SkILL && p.Counts >= 5 {
-			p.swingHit = true
-			p.attackSettle(true)
-		}
+	// 普通攻击判定：挥砍到第 3 帧时结算一次伤害
+	if p.map_c != nil && p.State == tools.ATTACK && !p.swingHit && p.Counts >= 3 {
+		p.swingHit = true
+		p.attackSettle(false)
 	}
 }
 
@@ -295,6 +281,7 @@ func (p *Player) revive() {
 	status.Config.CamerOffsetX = -p.X + float64(status.Config.PLAYERCENTERX)
 	status.Config.CamerOffsetY = -p.Y + float64(status.Config.PLAYERCENTERY)
 	status.Config.PlayerHP = status.Config.PlayerMaxHP
+	status.Config.PlayerMP = status.Config.PlayerMaxMP
 	status.Config.PlayerHurtFlash = 0
 	status.Config.PlayerDead = false
 	status.Config.ReviveTicks = 0

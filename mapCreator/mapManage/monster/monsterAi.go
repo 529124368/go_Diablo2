@@ -74,6 +74,8 @@ type MonsterAI struct {
 	attackCd          int     // 攻击冷却剩余 tick
 	attackStruck      bool    // 本次攻击是否已结算伤害
 	aggroDropRangeMul float64 // 脱战距离 = AggroRange * 该系数
+	slowTicks         int     // 减速剩余 tick（冰霜新星等技能）
+	slowMul           float64 // 减速后的速度倍率
 }
 
 // 创建Monster
@@ -123,6 +125,8 @@ func (p *MonsterAI) SetupRedImp() {
 	p.attackTicks = 0
 	p.attackCd = 0
 	p.attackStruck = false
+	p.slowTicks = 0
+	p.slowMul = 1
 	p.Counts = 0
 	p.State = tools.IDLE
 	p.Direction = 4
@@ -179,6 +183,32 @@ func (p *MonsterAI) Removable() bool { return p.dead && p.deadTicks >= deadFadeT
 // Aggro 返回怪物是否处于战斗状态。
 func (p *MonsterAI) Aggro() bool { return p.aggro && !p.dead }
 
+// ApplySlow 对怪物施加持续减速效果（取更强的减速倍率，并刷新持续时间）。
+func (p *MonsterAI) ApplySlow(ticks int, mul float64) {
+	if p.dead || ticks <= 0 {
+		return
+	}
+	if mul <= 0 || mul > 1 {
+		mul = 0.5
+	}
+	if p.slowTicks <= 0 || mul < p.slowMul {
+		p.slowMul = mul
+	}
+	p.slowTicks = ticks
+}
+
+// currentSpeed 返回当前移动速度（考虑减速效果）。
+func (p *MonsterAI) currentSpeed() float64 {
+	spd := p.speed
+	if spd <= 0 {
+		spd = 100
+	}
+	if p.slowTicks > 0 && p.slowMul > 0 && p.slowMul < 1 {
+		spd *= p.slowMul
+	}
+	return spd
+}
+
 // TakeDamage 对怪物造成伤害，返回本次伤害是否将其击杀。
 func (p *MonsterAI) TakeDamage(dmg int) bool {
 	if p.dead {
@@ -218,6 +248,12 @@ func (p *MonsterAI) Update(playerFootX, playerFootY float64, playerDead bool, ca
 	}
 	if p.attackCd > 0 {
 		p.attackCd--
+	}
+	if p.slowTicks > 0 {
+		p.slowTicks--
+		if p.slowTicks == 0 {
+			p.slowMul = 1
+		}
 	}
 
 	dx := playerFootX - p.FootX()
@@ -290,10 +326,7 @@ func (p *MonsterAI) updateCombat(dx, dy, dist float64, canStand func(fx, fy floa
 	if dist <= 1e-6 {
 		return
 	}
-	spd := p.speed
-	if spd <= 0 {
-		spd = 100
-	}
+	spd := p.currentSpeed()
 	step := spd / 60.0
 	vx := dx / dist * step
 	vy := dy / dist * step
@@ -334,10 +367,7 @@ func (p *MonsterAI) updatePatrol(canStand func(fx, fy float64) bool) {
 		dx := p.target.X - p.X
 		dy := p.target.Y - p.Y
 		dist := math.Hypot(dx, dy)
-		spd := p.speed
-		if spd <= 0 {
-			spd = 100
-		}
+		spd := p.currentSpeed()
 		step := spd / 60.0
 		if dist <= step {
 			p.X = p.target.X

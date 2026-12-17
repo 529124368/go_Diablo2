@@ -9,6 +9,7 @@ import (
 	"game/mapCreator/mapManage"
 	"game/music"
 	"game/role/human"
+	"game/skills"
 	"game/status"
 	"game/storage"
 	"game/tools"
@@ -51,6 +52,7 @@ var asset embed.FS
 
 // GameEngine
 func NewGame() *Game {
+	skills.Reset()
 	bag := storage.New()
 	//字体
 	font := fonts.NewFont(&asset)

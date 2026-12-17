@@ -6,6 +6,7 @@ import (
 	"game/layout"
 	"game/mapCreator/mapManage"
 	"game/role/human"
+	"game/skills"
 	"game/status"
 	"game/storage"
 	"game/tools"
@@ -20,9 +21,12 @@ import (
 )
 
 func resetCombatStatus() {
+	skills.Reset()
 	s := status.Config
 	s.PlayerMaxHP = 100
 	s.PlayerHP = 100
+	s.PlayerMaxMP = 100
+	s.PlayerMP = 100
 	s.PlayerDead = false
 	s.ReviveTicks = 0
 	s.PlayerHurtFlash = 0
@@ -200,11 +204,12 @@ func TestCombatSimulation(t *testing.T) {
 
 // snapshotGame 在真实 Ebiten 循环中渲染一帧并读回像素保存为 PNG，用于目视检查。
 type snapshotGame struct {
-	screen *ebiten.Image
-	frame  int
-	saved  bool
-	err    error
-	render func(screen *ebiten.Image)
+	screen   *ebiten.Image
+	frame    int
+	saved    bool
+	err      error
+	filename string
+	render   func(screen *ebiten.Image)
 }
 
 func (g *snapshotGame) Layout(outsideWidth, outsideHeight int) (int, int) {
@@ -224,7 +229,11 @@ func (g *snapshotGame) Update() error {
 				img.SetNRGBA(x, y, color.NRGBA{R: buf[o], G: buf[o+1], B: buf[o+2], A: buf[o+3]})
 			}
 		}
-		f, err := os.Create("test_render.png")
+		name := g.filename
+		if name == "" {
+			name = "test_render.png"
+		}
+		f, err := os.Create(name)
 		if err != nil {
 			g.err = err
 			return err
@@ -246,6 +255,9 @@ func (g *snapshotGame) Draw(screen *ebiten.Image) {
 }
 
 func TestRenderSnapshot(t *testing.T) {
+	if os.Getenv("RENDER_SNAPSHOT") == "" {
+		t.Skip("set RENDER_SNAPSHOT=1 to render snapshot PNG (Ebiten RunGame can only run once per process)")
+	}
 	resetCombatStatus()
 	bag := storage.New()
 	font := fonts.NewFont(&asset)

@@ -14,6 +14,7 @@ import (
 	"game/mapCreator/mapManage/monster"
 	"game/mapCreator/mapManage/npc"
 	"game/maps"
+	"game/skills"
 	"game/status"
 	"game/storage"
 	"game/tools"
@@ -78,8 +79,8 @@ func playerFoot(px, py float64) (float64, float64) {
 	return px + playerFootOffX, py + playerFootOffY
 }
 
-// 红色小鬼掉落物品表
-var impDrops = []string{"HP0", "HP0", "MP0", "MP0", "ring", "book", "blet", "dun", "sword-1", "body-4", "shose", "neck"}
+// 红色小鬼普通掉落物品表（技能书按几率单独掉落）
+var impDrops = []string{"HP0", "HP0", "MP0", "MP0", "MP0", "ring", "blet", "dun", "sword-1", "body-4", "shose", "neck"}
 
 type TownE1 struct {
 	baseClass.MapBase                 //继承
@@ -105,6 +106,13 @@ type TownE1 struct {
 	tick             int
 	hudWhite         *ebiten.Image
 	rectOp           ebiten.DrawImageOptions
+
+	// 技能特效
+	skillVfx     []*skillVfx
+	projectiles  []*skillProjectile
+	meteors      []*meteorStrike
+	plasmaShader *ebiten.Shader
+	shaderTried  bool
 }
 
 func NewE1(images *embed.FS, b *storage.Bag, f *fonts.FontBase) *TownE1 {
@@ -265,6 +273,8 @@ func (t *TownE1) Update(mx, my int, playerX, playerY float64) {
 	if t.toastTicks > 0 {
 		t.toastTicks--
 	}
+	// 技能冷却与魔法盾持续时间按固定帧递减
+	skills.Player.Tick()
 	// 定期清理视野外的地图图片缓存（主线程执行，避免并发读写）
 	if t.tick%900 == 0 {
 		t.ClearMap()
@@ -342,6 +352,9 @@ func (t *TownE1) Update(mx, my int, playerX, playerY float64) {
 		t.floatTexts = dst
 	}
 
+	// 技能特效、投射物与陨石推进
+	t.updateSkillEffects()
+
 	// 地面物品悬停与拾取
 	mwx := float64(mx) - status.Config.CamerOffsetX
 	mwy := float64(my) - status.Config.CamerOffsetY
@@ -398,6 +411,11 @@ func (t *TownE1) showToast(msg string) {
 	t.toastTicks = groundLabelToastTtl
 }
 
+// ShowToast 实现 MapInterface：在屏幕顶部显示一条短提示。
+func (t *TownE1) ShowToast(msg string) {
+	t.showToast(msg)
+}
+
 func (t *TownE1) removeGroundItem(id int) {
 	dst := t.dropItemsList[:0]
 	for _, it := range t.dropItemsList {
@@ -413,7 +431,8 @@ func (t *TownE1) removeGroundItem(id int) {
 
 // StartDropItem 在玩家脚边生成一件掉落物（带落地动画），自动避开障碍和已有物品。
 func (t *TownE1) StartDropItem(name string) {
-	t.StartDropItemAt(name, t.playerX-110, t.playerY+70)
+	fx, fy := playerFoot(t.playerX, t.playerY)
+	t.StartDropItemAt(name, fx, fy)
 }
 
 // StartDropItemAt 在指定脚底世界坐标 (baseX,baseY) 附近生成掉落物：
@@ -492,9 +511,14 @@ func (t *TownE1) hurtPlayer(dmg int) {
 	if dmg < 1 {
 		dmg = 1
 	}
+	fx, fy := playerFoot(t.playerX, t.playerY)
+	// 魔法盾：吸收大部分伤害并反馈
+	if taken, absorbed := skills.Player.AbsorbDamage(dmg); absorbed > 0 {
+		dmg = taken
+		t.spawnFloat(fx, fy-94, "护盾 -"+strconv.Itoa(absorbed), 0.55, 0.86, 1.0, false)
+	}
 	status.Config.PlayerHP -= dmg
 	status.Config.PlayerHurtFlash = 10
-	fx, fy := playerFoot(t.playerX, t.playerY)
 	t.spawnFloat(fx, fy-78, "-"+strconv.Itoa(dmg), 1.0, 0.36, 0.3, false)
 	if status.Config.PlayerHP <= 0 {
 		status.Config.PlayerHP = 0
@@ -559,9 +583,16 @@ func (t *TownE1) PlayerAttack(px, py, aimX, aimY float64, skill bool) {
 }
 
 // onMonsterKilled 怪物被击杀：飘字并在其脚下掉落一件随机物品（可被拾取）。
+// 有约 38% 的几率掉落一本尚未学会的技能书。
 func (t *TownE1) onMonsterKilled(m *monster.MonsterAI) {
 	mx, my := m.FootX(), m.FootY()
-	name := impDrops[rand.Intn(len(impDrops))]
+	name := ""
+	if pool := skills.Player.UnlearnedIDs(); len(pool) > 0 && rand.Float64() < 0.38 {
+		name = skills.BookName(pool[rand.Intn(len(pool))])
+	}
+	if name == "" {
+		name = impDrops[rand.Intn(len(impDrops))]
+	}
 	t.StartDropItemAt(name, mx, my)
 	t.spawnFloat(mx, my-74, "击杀!", 1.0, 0.85, 0.35, true)
 }
