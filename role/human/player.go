@@ -20,6 +20,11 @@ import (
 const (
 	OFFSETX int = -30
 	OFFSETY int = -50
+
+	// 玩家出生点（进入游戏 / 阵亡后复活）
+	playerSpawnX     = 5280.0
+	playerSpawnY     = 1880.0
+	reviveDelayTicks = 180 // 阵亡后 3 秒复活
 )
 
 type Player struct {
@@ -43,6 +48,9 @@ type Player struct {
 	lastMouseY   int
 	stuckTicks   int
 	replanTries  int
+
+	// 战斗：每次挥砍/技能只结算一次伤害
+	swingHit bool
 }
 
 // 创建玩家
@@ -83,6 +91,28 @@ func (p *Player) StopMove() {
 
 // 角色控制（每固定帧由引擎 Update 调用）
 func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
+	if status.Config.PlayerHurtFlash > 0 {
+		status.Config.PlayerHurtFlash--
+	}
+	// 阵亡状态：无法行动，倒计时结束后在城镇出生点满血复活
+	if status.Config.PlayerDead {
+		p.StopMove()
+		if p.State != tools.IDLE {
+			p.State = tools.IDLE
+			p.Counts = 0
+		}
+		p.swingHit = true
+		if status.Config.ReviveTicks > 0 {
+			status.Config.ReviveTicks--
+			if status.Config.ReviveTicks <= 0 {
+				p.revive()
+			}
+		}
+		p.ChangeFrame()
+		p.PlayerBase.Render()
+		return
+	}
+
 	uiOver := p.uiContr != nil && p.uiContr.IsPointerOverUI(p.MouseX, p.MouseY)
 
 	// 移动输入：拿起物品或本帧点击被 UI/拾取消耗时不响应移动
@@ -116,6 +146,7 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 		p.StopMove()
 		if p.State != tools.ATTACK {
 			p.Counts = 0
+			p.swingHit = false
 		}
 		p.State = tools.ATTACK
 		p.Direction = dir
@@ -136,6 +167,7 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 		p.StopMove()
 		if p.State != tools.SkILL {
 			p.Counts = 0
+			p.swingHit = false
 			if p.music != nil {
 				p.music.PlayMusic("File00002184.wav", tools.MUSICWAV)
 			}
@@ -150,6 +182,41 @@ func (p *Player) PlayerContr(nextX, nextY int, dir uint8, count *int) {
 	// 帧动画推进放在固定 60TPS 的 Update 中，避免随显示器刷新率忽快忽慢
 	p.ChangeFrame()
 	p.PlayerBase.Render()
+
+	// 攻击判定：挥砍到第 3 帧 / 战吼到第 5 帧时结算一次伤害
+	if p.map_c != nil && !p.swingHit {
+		if p.State == tools.ATTACK && p.Counts >= 3 {
+			p.swingHit = true
+			p.attackSettle(false)
+		} else if p.State == tools.SkILL && p.Counts >= 5 {
+			p.swingHit = true
+			p.attackSettle(true)
+		}
+	}
+}
+
+// attackSettle 把本次挥砍/技能的伤害结算交给地图上的怪物管理。
+// 普通攻击以鼠标世界坐标作为瞄准方向（正面扇形），技能为环绕自身的范围攻击。
+func (p *Player) attackSettle(skill bool) {
+	aimX := p.X + float64(p.MouseX) - float64(status.Config.PLAYERCENTERX)
+	aimY := p.Y + float64(p.MouseY) - float64(status.Config.PLAYERCENTERY)
+	p.map_c.PlayerAttack(p.X, p.Y, aimX, aimY, skill)
+}
+
+// revive 在城镇出生点复活并恢复满血。
+func (p *Player) revive() {
+	p.X, p.Y = playerSpawnX, playerSpawnY
+	p.Direction = 0
+	p.OldDirection = 0
+	p.State = tools.IDLE
+	p.Counts = 0
+	p.clearTarget()
+	status.Config.CamerOffsetX = -p.X + float64(status.Config.PLAYERCENTERX)
+	status.Config.CamerOffsetY = -p.Y + float64(status.Config.PLAYERCENTERY)
+	status.Config.PlayerHP = status.Config.PlayerMaxHP
+	status.Config.PlayerHurtFlash = 0
+	status.Config.PlayerDead = false
+	status.Config.ReviveTicks = 0
 }
 
 // 渲染角色（只负责绘制，不推进逻辑与帧计数）
@@ -220,7 +287,15 @@ func (p *Player) Render(screen *ebiten.Image) {
 	screen.DrawImage(imagess, p.OpS)
 	//Draw Player
 	p.Op.GeoM.Reset()
+	p.Op.ColorM.Reset()
 	p.Op.GeoM.Translate(float64(tools.LAYOUTX/2+OFFSETX+x+status.Config.UIOFFSETX), float64(tools.LAYOUTY/2+OFFSETY+y))
 	p.Op.Filter = ebiten.FilterLinear
+	if status.Config.PlayerDead {
+		// 阵亡：整体压暗
+		p.Op.ColorM.Scale(0.45, 0.32, 0.32, 0.9)
+	} else if status.Config.PlayerHurtFlash > 0 {
+		// 受击：泛红闪烁
+		p.Op.ColorM.Scale(1.35, 0.5, 0.5, 1)
+	}
 	screen.DrawImage(imagess, p.Op)
 }

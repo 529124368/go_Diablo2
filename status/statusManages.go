@@ -7,6 +7,10 @@ type StatusManage struct {
 	MusicIsPlay                               bool
 	OpenBag, OpenMiniPanel                    bool
 	IsWalk, IsRun, IsAttack                   bool
+	PlayerMaxHP, PlayerHP                     int  // 玩家生命值 / 最大生命值
+	PlayerDead                                bool // 玩家是否阵亡
+	ReviveTicks                               int  // 阵亡后剩余复活倒计时（tick）
+	PlayerHurtFlash                           int  // 受击闪烁剩余 tick
 	CalculateEnd                              bool
 	UIOFFSETX                                 int
 	ShadowOffsetX, ShadowOffsetY              int
@@ -28,6 +32,8 @@ type StatusManage struct {
 
 func NewStatusManage() *StatusManage {
 	n := &StatusManage{
+		PlayerMaxHP:   100,
+		PlayerHP:      100,
 		IsWalk:        true,
 		UIOFFSETX:     0,
 		ShadowOffsetX: -60,

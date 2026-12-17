@@ -349,11 +349,9 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 			}
 		}
 	}
-	//玩家血条显示
+	// 玩家血条与阵亡提示
 	if status.Config.CurrentGameScence == tools.GAMESCENESTART {
-		hop := ebiten.DrawImageOptions{}
-		hop.GeoM.Translate(float64(status.Config.PLAYERCENTERX-25), float64(status.Config.PLAYERCENTERY-60))
-		screen.DrawImage(PHp, &hop)
+		u.drawPlayerHUD(screen)
 	}
 
 	//显示技能Icon
@@ -371,6 +369,59 @@ func (u *UI) DrawUI(screen *ebiten.Image, mouseX, mouseY int) {
 		u.JoyStickleft.Draw(screen)
 		u.JoyStickright.Draw(screen)
 	}
+}
+
+// drawPlayerHUD 绘制角色头顶血条、生命数值与阵亡遮罩。
+func (u *UI) drawPlayerHUD(screen *ebiten.Image) {
+	cx := float64(status.Config.PLAYERCENTERX)
+	cy := float64(status.Config.PLAYERCENTERY)
+	bw, bh := 54.0, 7.0
+	bx, by := cx-bw/2, cy-76
+	// 外框 + 底槽
+	u.drawRect(screen, bx-1, by-1, bw+2, bh+2, 0.06, 0.05, 0.04, 0.85)
+	u.drawRect(screen, bx, by, bw, bh, 0.2, 0.05, 0.05, 0.9)
+	ratio := 0.0
+	if status.Config.PlayerMaxHP > 0 {
+		ratio = float64(status.Config.PlayerHP) / float64(status.Config.PlayerMaxHP)
+	}
+	if ratio < 0 {
+		ratio = 0
+	}
+	if ratio > 1 {
+		ratio = 1
+	}
+	if ratio > 0 {
+		// 受击时血条变亮，给玩家明确的掉血反馈
+		r, g, b := 0.82, 0.13, 0.11
+		if status.Config.PlayerHurtFlash > 0 {
+			r, g, b = 1.0, 0.42, 0.3
+		}
+		u.drawRect(screen, bx, by, bw*ratio, bh, r, g, b, 0.95)
+	}
+	if u.fCont != nil {
+		hpText := fmt.Sprintf("HP %d/%d", status.Config.PlayerHP, status.Config.PlayerMaxHP)
+		tw := u.fCont.Measure(1, hpText)
+		u.fCont.Render(screen, 1, int(bx+bw/2)-tw/2, int(by)-4, hpText, 7.2, 150, color.RGBA{R: 255, G: 238, B: 214, A: 255})
+	}
+	if !status.Config.PlayerDead {
+		return
+	}
+	// 阵亡遮罩
+	u.drawRect(screen, 0, 0, float64(tools.LAYOUTX), float64(tools.LAYOUTY), 0.22, 0.0, 0.0, 0.5)
+	u.drawRect(screen, 0, float64(tools.LAYOUTY/2)-42, float64(tools.LAYOUTX), 84, 0.03, 0.0, 0.0, 0.78)
+	if u.fCont == nil {
+		return
+	}
+	title := "你已阵亡"
+	tw := u.fCont.Measure(0, title)
+	u.fCont.Render(screen, 0, tools.LAYOUTX/2-tw/2, tools.LAYOUTY/2-6, title, 8, 130, color.RGBA{R: 255, G: 86, B: 64, A: 255})
+	sec := float64(status.Config.ReviveTicks) / 60.0
+	if sec < 0 {
+		sec = 0
+	}
+	sub := fmt.Sprintf("%.1f 秒后在城镇复活", sec)
+	sw := u.fCont.Measure(1, sub)
+	u.fCont.Render(screen, 1, tools.LAYOUTX/2-sw/2, tools.LAYOUTY/2+18, sub, 7.2, 150, color.RGBA{R: 255, G: 226, B: 200, A: 255})
 }
 
 // drawRect 复用 1x1 白色像素绘制半透明矩形，不产生每帧纹理分配。
@@ -796,6 +847,18 @@ func (u *UI) IsPointerOverUI(x, y int) bool {
 		return true
 	}
 	return false
+}
+
+// ItemAtlasImage 返回物品图集中该物品的图标及原始像素尺寸（地面掉落物渲染用）。
+func ItemAtlasImage(name string) (*ebiten.Image, int, int) {
+	if plist_R_sheet == nil || plist_R_png == nil {
+		return nil, 0, 0
+	}
+	sp, ok := plist_R_sheet.Sprites[name+".png"]
+	if !ok || sp == nil {
+		return nil, 0, 0
+	}
+	return plist_R_png.SubImage(sp.Frame).(*ebiten.Image), sp.SourceSize.X, sp.SourceSize.Y
 }
 
 // 重新绘制鼠标ICON（拿起物品时绘制物品图标跟随鼠标）

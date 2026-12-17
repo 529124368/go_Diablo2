@@ -19,4 +19,6 @@ type MapInterface interface {
 	Update(mx, my int, playerX, playerY float64)
 	// StartDropItem 在玩家脚边开始一次物品掉落（带动画与落点避障）
 	StartDropItem(name string)
+	// PlayerAttack 结算一次玩家近战攻击（px,py 为玩家锚点，aimX,aimY 为瞄准的世界坐标，skill 为范围技能）
+	PlayerAttack(px, py, aimX, aimY float64, skill bool)
 }
